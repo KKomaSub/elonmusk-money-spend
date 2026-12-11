@@ -1,4 +1,5 @@
 import { rates } from './wealth.js';
+import { bankAreas } from './bank-data.js';
 
 const forbesFeed = 'https://www.forbes.com/forbesapi/person/rtb/0/position/true.json?limit=10';
 const forbesProfile = 'https://www.forbes.com/profile/elon-musk/';
@@ -112,10 +113,31 @@ async function fetchBanks(lat,lon) {
     }));
   } catch {
     // This small map window is queried only when the filtered Overpass services fail.
-    const bbox=[lon-.013,lat-.01,lon+.013,lat+.01].map(n=>n.toFixed(4)).join(',');
+    const bbox=[lon-.0075,lat-.006,lon+.0075,lat+.006].map(n=>n.toFixed(4)).join(',');
     const data=await (await resource(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox}`,'application/json',7500,bankAgent)).json();
     return mapBanks(data);
   }
+}
+
+function nearestBank(candidates,lat,lon) {
+  let nearest = null;
+  for (const candidate of candidates) {
+    const meters=distance(lat,lon,candidate.lat,candidate.lon);
+    if (Number.isFinite(meters) && (!nearest || meters<nearest.meters)) nearest={name:candidate.name,meters};
+  }
+  return nearest && {...nearest,meters:Math.round(nearest.meters)};
+}
+
+function regionalBank(lat,lon) {
+  for (const area of bankAreas) {
+    const edgeLat=area.rad-Math.abs(area.lat-lat);
+    const edgeLon=area.rad*1.28-Math.abs(area.lon-lon);
+    if (edgeLat<=0 || edgeLon<=0) continue;
+    const closest=nearestBank(area.banks.map(([name,lat,lon])=>({name,lat,lon})),lat,lon);
+    const coverage=Math.min(110000*edgeLat,85000*edgeLon);
+    if (closest && (closest.meters<coverage || (Math.abs(area.lat-lat)<=.0005 && Math.abs(area.lon-lon)<=.0005))) return closest;
+  }
+  return null;
 }
 
 async function bank(request,ctx) {
@@ -124,7 +146,9 @@ async function bank(request,ctx) {
   const lat = Number(url.searchParams.get('lat'));
   const lon = Number(url.searchParams.get('lon'));
   if (!Number.isFinite(lat)||!Number.isFinite(lon)||lat<32||lat>39||lon<123||lon>133) return json({error:'region'},400);
-  const gridLat=Number(lat.toFixed(2)), gridLon=Number(lon.toFixed(2));
+  const local=regionalBank(lat,lon);
+  if (local) return json(local);
+  const gridLat=Number(lat.toFixed(3)), gridLon=Number(lon.toFixed(3));
   const cache = caches.default;
   const key = new Request(new URL(`/api/banks?tile=${gridLat},${gridLon}`,request.url));
   let candidates = await cache.match(key).then(hit=>hit?.json());
@@ -136,12 +160,8 @@ async function bank(request,ctx) {
       return json({error:'unavailable'},503);
     }
   }
-  let nearest = null;
-  for (const candidate of candidates) {
-    const meters=distance(lat,lon,candidate.lat,candidate.lon);
-    if (!nearest || meters<nearest.meters) nearest={name:candidate.name,meters};
-  }
-  return nearest?json({name:nearest.name,meters:Math.round(nearest.meters)}):json({error:'not-found'},404);
+  const nearest=nearestBank(candidates,lat,lon);
+  return nearest?json(nearest):json({error:'not-found'},404);
 }
 
 export default {

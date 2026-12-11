@@ -22,3 +22,17 @@ test('bank ranking uses straight-line distance',()=>{
   assert.ok(distance(37.566,126.978,37.567,126.978)>100);
   assert.ok(distance(37.566,126.978,37.567,126.978)<120);
 });
+
+test('every selectable area resolves to a bank without relying on an external request',async()=>{
+  const {bankAreas}=await import('../public/bank-data.js');
+  const {default:worker}=await import('../public/_worker.js');
+  assert.equal(bankAreas.length,22);
+  for(const {lat,lon} of bankAreas) {
+    const request=new Request(`https://musk-market.test/api/banks?lat=${lat.toFixed(3)}&lon=${lon.toFixed(3)}`);
+    const res=await worker.fetch(request,{},{});
+    assert.equal(res.status,200);
+    const bank=await res.json();
+    assert.ok(bank.name);
+    assert.ok(Number.isInteger(bank.meters) && bank.meters<1500);
+  }
+});
