@@ -1,8 +1,8 @@
 export const rates = {
-  usd: '871000000000',
-  asOf: '2026-12-10T23:40:00Z',
-  krwPerUsd: 1450,
-  fxDate: null,
+  usd: '899800000000',
+  asOf: '2026-12-11T23:30:00Z',
+  krwPerUsd: 1323.95,
+  fxDate: '2026-12-11',
   wealthSource: 'snapshot',
   fxSource: 'reference',
 };

@@ -1,12 +1,13 @@
 import { rates } from './wealth.js';
 
-const forbesFeed = 'https://www.forbes.com/forbesapi/person/rtb?limit=10';
+const forbesFeed = 'https://www.forbes.com/forbesapi/person/rtb/0/position/true.json?limit=10';
 const forbesProfile = 'https://www.forbes.com/profile/elon-musk/';
 const rateFeed = 'https://api.frankfurter.dev/v2/rate/USD/KRW';
 const numberSet = ['K','M','B','T'];
+const bankAgent = {'User-Agent':'MuskMarket/1.0 (+https://musk-market.pages.dev/)'};
 
-async function resource(url, accept, timeout = 5200) {
-  const response = await fetch(url,{headers:{Accept:accept},signal:AbortSignal.timeout(timeout)});
+async function resource(url, accept, timeout = 5200, headers = {}) {
+  const response = await fetch(url,{headers:{Accept:accept,...headers},signal:AbortSignal.timeout(timeout)});
   if (!response.ok) throw new Error(String(response.status));
   return response;
 }
@@ -71,6 +72,52 @@ export function distance(aLat,aLon,bLat,bLon) {
   return 12742000*Math.asin(Math.sqrt(Math.min(1,x)));
 }
 
+function entryName(tags) {
+  const value = tags['name:ko'] || tags.name || tags['brand:ko'] || tags.brand || tags.operator;
+  return typeof value==='string' ? value.trim().slice(0,100) : '';
+}
+
+function overpassBanks(data) {
+  if (!Array.isArray(data.elements) || data.remark) throw new Error('Incomplete bank data');
+  return data.elements.flatMap(entry=>{
+    const name = entryName(entry.tags??{});
+    const coordinates = entry.center??entry;
+    return name && Number.isFinite(coordinates.lat) && Number.isFinite(coordinates.lon)
+      ? [{name,lat:coordinates.lat,lon:coordinates.lon}] : [];
+  });
+}
+
+function mapBanks(data) {
+  if (!Array.isArray(data.elements)) throw new Error('Invalid map data');
+  const nodes = new Map(data.elements.filter(entry=>entry.type==='node').map(node=>[node.id,node]));
+  return data.elements.flatMap(entry=>{
+    if (entry.tags?.amenity!=='bank') return [];
+    const name = entryName(entry.tags);
+    if (!name) return [];
+    if (entry.type==='node') return [{name,lat:entry.lat,lon:entry.lon}];
+    const members = (entry.nodes??[]).map(id=>nodes.get(id)).filter(Boolean);
+    if (!members.length) return [];
+    const center = key => (Math.min(...members.map(node=>node[key]))+Math.max(...members.map(node=>node[key])))/2;
+    return [{name,lat:center('lat'),lon:center('lon')}];
+  });
+}
+
+async function fetchBanks(lat,lon) {
+  const query = `[out:json][timeout:5];nwr(around:8000,${lat},${lon})["amenity"="bank"];out center;`;
+  const providers = ['https://overpass.private.coffee/api/interpreter','https://overpass-api.de/api/interpreter'];
+  try {
+    return await Promise.any(providers.map(async endpoint => {
+      const data = await (await resource(`${endpoint}?data=${encodeURIComponent(query)}`,'application/json',4500,bankAgent)).json();
+      return overpassBanks(data);
+    }));
+  } catch {
+    // This small map window is queried only when the filtered Overpass services fail.
+    const bbox=[lon-.013,lat-.01,lon+.013,lat+.01].map(n=>n.toFixed(4)).join(',');
+    const data=await (await resource(`https://api.openstreetmap.org/api/0.6/map.json?bbox=${bbox}`,'application/json',7500,bankAgent)).json();
+    return mapBanks(data);
+  }
+}
+
 async function bank(request,ctx) {
   const url = new URL(request.url);
   if (!url.searchParams.get('lat') || !url.searchParams.get('lon')) return json({error:'coordinates'},400);
@@ -82,20 +129,8 @@ async function bank(request,ctx) {
   const key = new Request(new URL(`/api/banks?tile=${gridLat},${gridLon}`,request.url));
   let candidates = await cache.match(key).then(hit=>hit?.json());
   if (!candidates) {
-    const query = `[out:json][timeout:5];nwr(around:8000,${gridLat},${gridLon})["amenity"="bank"];out center;`;
-    const providers = ['https://overpass.kumi.systems/api/interpreter','https://overpass-api.de/api/interpreter'];
     try {
-      candidates = await Promise.any(providers.map(async endpoint => {
-        const data = await (await resource(`${endpoint}?data=${encodeURIComponent(query)}`,'application/json',7000)).json();
-        if (!Array.isArray(data.elements) || data.remark) throw new Error('Incomplete bank data');
-        return data.elements.flatMap(entry=>{
-          const tags = entry.tags??{};
-          const name = tags['name:ko'] || tags.name || tags['brand:ko'] || tags.brand || tags.operator;
-          const coordinates = entry.center??entry;
-          return name && Number.isFinite(coordinates.lat) && Number.isFinite(coordinates.lon)
-            ? [{name:name.slice(0,100),lat:coordinates.lat,lon:coordinates.lon}] : [];
-        });
-      }));
+      candidates = await fetchBanks(gridLat,gridLon);
       ctx.waitUntil(cache.put(key,Response.json(candidates,{headers:{'Cache-Control':'public, max-age=86400'}})));
     } catch {
       return json({error:'unavailable'},503);

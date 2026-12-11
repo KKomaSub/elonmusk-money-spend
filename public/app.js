@@ -11,7 +11,7 @@ const normalize = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR').re
 const forbes = 'https://www.forbes.com/real-time-billionaires/';
 const routeUrl = (params={}) => '#/?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v)).toString();
 const categoriesByKey = new Map(categories.map(item=>[item[0],item]));
-const availability = {idle:'은행 조회 안 함', loading:'주변 은행을 조회하는 중…', unavailable:'주변 은행을 확인하지 못했습니다. 다시 시도하거나 다른 지역을 선택하세요.', missing:'선택 위치 근처에서 등록된 은행을 찾지 못했습니다.', blocked:'기기 위치를 확인하지 못했습니다. 아래 목록에서 지역을 선택하세요.'};
+const availability = {idle:'결제 알림에 표시할 은행을 찾으려면 지역을 선택하세요.', loading:'주변 은행을 조회하는 중…', unavailable:'주변 은행을 확인하지 못했습니다. 다시 시도하거나 다른 지역을 선택하세요.', missing:'선택 위치 근처에서 등록된 은행을 찾지 못했습니다.', blocked:'기기 위치를 확인하지 못했습니다. 아래 목록에서 지역을 선택하세요.'};
 const regions = [
   ['서울 중구',37.5663,126.9779],['서울 강남',37.4979,127.0276],['서울 여의도',37.5217,126.9242],
   ['부산 서면',35.1579,129.0592],['인천 남동',37.4563,126.7052],['대구 동성로',35.8697,128.5955],
@@ -294,6 +294,11 @@ function receipt(order) {
 
 function pay() {
   if(state.bankState==='loading') return;
+  if(!state.bank && state.bankState==='idle') {
+    $('#region').focus();
+    toast('지역을 선택하거나 내 위치를 사용하세요.');
+    return;
+  }
   const lines=checkoutLines(params);
   const amount=total(lines);
   if(!amount||amount>balance()) { toast('가상 잔액이 부족합니다.'); return; }
