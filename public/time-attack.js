@@ -6,15 +6,22 @@ export const difficulties = Object.freeze({
 
 export const emptyKit = () => ({cart:{},orders:[]});
 export const isDifficulty = key => Object.hasOwn(difficulties,key);
+export const customMinSeconds = 10;
+export const customMaxSeconds = 3600;
+export const validDuration = seconds => Number.isInteger(seconds)&&seconds>=customMinSeconds&&seconds<=customMaxSeconds;
+export const runDuration = run => run.difficulty==='custom'?run.seconds:difficulties[run.difficulty]?.seconds;
+export const orderThreshold = seconds => 18_000_000_000_000_000n/BigInt(seconds);
 
-export function beginRun(id,difficulty,budget,wealth,now=Date.now()) {
-  return {id,difficulty,wealth,budget:String(budget),deadline:now+difficulties[difficulty].seconds*1000,
+export function beginRun(id,difficulty,budget,wealth,now=Date.now(),customSeconds) {
+  const seconds=runDuration({difficulty,seconds:customSeconds});
+  if(!validDuration(seconds)) throw new RangeError('Invalid time attack duration');
+  return {id,difficulty,seconds,wealth,budget:String(budget),deadline:now+seconds*1000,
     status:'running',endedAt:null,kit:emptyKit()};
 }
 
 export function validRun(run) {
-  return run&&typeof run.id==='string'&&isDifficulty(run.difficulty)&&
-    /^\d{1,20}$/.test(run.budget)&&BigInt(run.budget)>0n&&Number.isFinite(run.deadline)&&
+  return run&&typeof run.id==='string'&&validDuration(runDuration(run))&&
+    /^\d{1,21}$/.test(run.budget)&&BigInt(run.budget)>0n&&Number.isFinite(run.deadline)&&
     ['running','won','lost'].includes(run.status)&&run.kit?.cart&&Array.isArray(run.kit.orders);
 }
 

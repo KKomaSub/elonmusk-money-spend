@@ -74,7 +74,7 @@ const limited = {
   'impact-15':1,
 };
 export function stockFor(id,category,metadata={}) {
-  if(id==='impact-16') return {limit:999999999999999999n,basis:'',source:null,known:false};
+  if(id==='impact-16') return {limit:999999999999999999999n,basis:'',source:null,known:false};
   return {
     limit:BigInt(metadata.cap??limited[id]??gameCaps[category]),
     basis:metadata.basis??'세계 수량 미확인 · 게임 한도',

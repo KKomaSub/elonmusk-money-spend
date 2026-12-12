@@ -1,10 +1,14 @@
-import { categories, products, byId, featured } from './catalog.js?v=3';
+import { categories, products, byId, featured } from './catalog.js?v=5';
 import { prepareSearch, searchSuggestions } from './search.js?v=4';
-import { beginRun, difficulties, emptyKit, finishRun, isDifficulty, remainingMs, runStatus, timeDisplay, validRun, worldRank } from './time-attack.js';
+import {
+  beginRun, customMinSeconds, customMaxSeconds, difficulties, emptyKit, finishRun,
+  isDifficulty, orderThreshold, remainingMs, runDuration, runStatus, timeDisplay,
+  validDuration, validRun, worldRank,
+} from './time-attack.js?v=5';
 import { rates } from './wealth.js';
 import { formatWon } from './prices.js';
 import { maximumQuantity, stockIssue, stockLeft } from './inventory.js';
-import { deliverNotification, enableNotifications, notificationStatus, prepareNotifications } from './notifications.js';
+import { deliverNotification, enableNotifications, notificationStatus, prepareNotifications } from './notifications.js?v=5';
 
 const $ = selector => document.querySelector(selector);
 const main = $('#main');
@@ -73,14 +77,40 @@ const currentRun = () => state.attackMode?state.run:null;
 const canOrder = (now=Date.now()) => !currentRun()||runStatus(state.run,now)==='running';
 const purchased = () => state.kit.orders.reduce((sum,order)=>sum+BigInt(order.total),0n);
 const liveBudget = () => BigInt(state.wealth.usd)*BigInt(Math.round(state.wealth.krwPerUsd*1000))/1000n;
-const budget = () => currentRun()?BigInt(state.run.budget):liveBudget();
+const budget = () => BigInt(currentRun()?.budget??state.shopKit.completedBudget??liveBudget());
+const threshold = () => currentRun()?orderThreshold(runDuration(state.run)):null;
+const exceedsLimit = amount => currentRun()!==null&&amount>=threshold();
+const limitText = amount => formatWon(amount,'units');
+const quantityPattern = /^\d{1,21}$/;
+const remainderProduct = byId.get('impact-16');
+const isRemainder = product => product.id===remainderProduct.id;
+const directFinish = query => query.get('finish')==='1';
 const displayWealth = () => currentRun()?.wealth??state.wealth;
-const balance = () => budget()-purchased();
-const cartItems = () => Object.entries(state.kit.cart).flatMap(([id,qty])=>byId.has(id)&&/^\d{1,18}$/.test(qty)&&BigInt(qty)>0n?[[byId.get(id),BigInt(qty)]]:[]);
+const balance = () => {
+  const left=budget()-purchased();
+  return left>0n?left:0n;
+};
+const cartItems = () => Object.entries(state.kit.cart).flatMap(([id,qty])=>byId.has(id)&&quantityPattern.test(qty)&&BigInt(qty)>0n?[[byId.get(id),BigInt(qty)]]:[]);
 const total = lines => lines.reduce((sum,[product,qty])=>sum+product.price*qty,0n);
 const count = () => cartItems().reduce((sum,[,qty])=>sum+qty,0n);
 const available = product => stockLeft(product,state.kit.orders);
-const affordable = product => maximumQuantity(product,state.kit.orders,balance());
+const affordable = product => {
+  const left=balance();
+  const ceiling=exceedsLimit(left)?threshold()-1n:left;
+  return maximumQuantity(product,state.kit.orders,ceiling);
+};
+const remainderQuantity = () => canOrder()?affordable(remainderProduct):0n;
+const remainderLabel = () => remainderQuantity()===balance()?'잔액 전액 사용':'한도까지 사용';
+
+function checkoutIssue(lines) {
+  const amount=total(lines);
+  if(!canOrder()) return '타임어택 종료';
+  if(!amount) return '결제할 금액 없음';
+  if(stockIssue(lines,state.kit.orders)) return '구매 수량 초과';
+  if(exceedsLimit(amount)) return '주문 한도 초과';
+  if(amount>balance()) return '잔액 부족';
+  return '';
+}
 const dateStr = (value,withTime=true) => {
   const date = new Date(value);
   if (!value || !Number.isFinite(date.valueOf())) return '';
@@ -119,7 +149,7 @@ function financeBand() {
   const pct=spentPercent();
   return `<section class="finances" aria-label="재산 및 잔액"><div class="finance-major">
       <div class="balance-label">남은 잔액</div><strong class="balance" data-balance>${won(balance())}</strong>
-      <div class="balance-controls"><label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label>${currentRun()?'':'<button type="button" class="button orange attack-entry" data-open-attack>타임어택</button>'}</div></div>
+      <div class="balance-controls"><a class="button finish-balance" data-finish-balance href="#/checkout?finish=1" ${remainderQuantity()?'':'hidden'}>${remainderLabel()}</a><label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label>${currentRun()?'':'<button type="button" class="button orange attack-entry" data-open-attack>타임어택</button>'}</div></div>
     <div class="finance-item"><span class="fin-icon">${icon('wallet')}</span><div><small>포브스 추정 재산</small><strong data-usd>${usdDisplay()}</strong><span class="fx" data-fx>${rateDisplay()}</span></div></div>
     <div class="finance-item"><span class="fin-icon">${icon('spend')}</span><div><small>지금까지 사용</small><strong>${won(purchased())}</strong><div class="progress" role="progressbar" aria-label="재산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div></div></div></section>`;
 }
@@ -133,7 +163,8 @@ function image(product) {
 
 function card(product) {
   const soldOut=available(product)===0n;
-  return `<article class="product"><a href="#/product/${product.id}" class="product-link">${image(product)}<div class="product-copy"><span>${product.label}</span><h3>${product.name}</h3><strong>${won(product.price)}</strong>${soldOut?'<small class="sold-out">구매 한도 도달</small>':''}</div></a><button class="quick" type="button" data-add="${product.id}" title="장바구니 담기" aria-label="${product.name} 장바구니 담기" ${soldOut||!canOrder()?'disabled':''}>${icon('plus')}</button></article>`;
+  const capped=exceedsLimit(product.price);
+  return `<article class="product"><a href="#/product/${product.id}" class="product-link">${image(product)}<div class="product-copy"><span>${product.label}</span><h3>${product.name}</h3><strong>${won(product.price)}</strong>${soldOut?'<small class="sold-out">구매 한도 도달</small>':capped?'<small class="sold-out capped">타임어택 한도 초과</small>':''}</div></a><button class="quick" type="button" data-add="${product.id}" title="장바구니 담기" aria-label="${product.name} 장바구니 담기" ${soldOut||capped||!canOrder()?'disabled':''}>${icon('plus')}</button></article>`;
 }
 
 function categoryNav(active) {
@@ -162,47 +193,51 @@ function collection(params) {
 }
 
 function selectQuantity(qty,limit,remaining) {
-  return `<div class="quantity"><button type="button" data-step="-1" aria-label="수량 줄이기" ${remaining?'':'disabled'}>−</button><input id="quantity" aria-label="수량" inputmode="numeric" pattern="[0-9]*" maxlength="18" value="${qty}" ${remaining?'':'disabled'}><button type="button" data-step="1" aria-label="수량 늘리기" ${remaining?'':'disabled'}>+</button><button type="button" class="allqty" data-max="${limit}" ${limit?'':'disabled'}>최대</button></div>`;
+  return `<div class="quantity"><button type="button" data-step="-1" aria-label="수량 줄이기" ${remaining?'':'disabled'}>−</button><input id="quantity" aria-label="수량" inputmode="numeric" pattern="[0-9]*" maxlength="21" value="${qty}" ${remaining?'':'disabled'}><button type="button" data-step="1" aria-label="수량 늘리기" ${remaining?'':'disabled'}>+</button><button type="button" class="allqty" data-max="${limit}" ${limit?'':'disabled'}>최대</button></div>`;
 }
 
 function detail(product) {
   if(!product) return '<p class="empty">이 상품을 찾을 수 없습니다. <a href="#/?all=1">전체 상품 보기</a></p>';
   const others=products.filter(item=>item.id!==product.id&&item.category===product.category).slice(0,4);
   const left=available(product);
-  const maximum=affordable(product);
-  const stockDetails=product.id==='impact-16'?'잔액만큼 선택':`최대 ${format.format(product.stock.limit)}개 · 남은 ${format.format(left)}개`;
+  const maximum=canOrder()?affordable(product):0n;
+  const stockDetails=isRemainder(product)?'잔액 또는 주문 한도까지 선택':`최대 ${format.format(product.stock.limit)}개 · 남은 ${format.format(left)}개`;
   return `${financeBand()}<nav class="crumb"><a href="#/">홈</a><span>›</span><a href="${routeUrl({category:product.category})}">${product.label}</a><span>›</span><span>${product.name}</span></nav>
     <div class="detail">
       <div>${image(product)}</div>
       <div class="detail-copy"><span class="overline">${product.label}</span><h1>${product.name}</h1><strong class="detail-price">${won(product.price)}</strong>${product.desc?`<p>${product.desc}</p>`:''}
       <dl>${product.spec?`<dt>상품 구성</dt><dd>${product.spec}</dd>`:''}<dt>구매 한도</dt><dd>${stockDetails}${product.stock.basis?`<br><span class="stock-note">${product.stock.basis}</span>`:''}${product.stock.basis&&product.stock.source?` · <a href="${escape(product.stock.source)}" target="_blank" rel="noopener">자료 ↗</a>`:''}</dd></dl>
-      <div class="detail-controls">${selectQuantity(left?1n:0n,canOrder()?maximum:0n,canOrder()?left:0n)}<b id="line-total">${won(left?product.price:0n)}</b></div>
-      <div class="cta"><button class="button outline" type="button" data-detail-add="${product.id}" ${left&&canOrder()?'':'disabled'}>${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}" ${maximum&&canOrder()?'':'disabled'}>${left?'바로 구매':'구매 한도 도달'} ${icon('arrow')}</button></div></div>
+      <div class="detail-controls">${selectQuantity(maximum?1n:0n,maximum,maximum)}<b id="line-total">${won(maximum?product.price:0n)}</b></div>
+      <div class="cta detail-buybar"><button class="button outline" type="button" data-detail-add="${product.id}" ${maximum?'':'disabled'}>${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}" ${maximum?'':'disabled'}>${exceedsLimit(product.price)?'한도 초과':left?'바로 구매':'구매 한도 도달'} ${icon('arrow')}</button></div></div>
     </div><section class="market related"><div class="section-head"><h2>함께 둘러보기</h2></div><div class="product-grid">${others.map(card).join('')}</div></section>`;
 }
 
 function linesMarkup(lines,editable) {
   return lines.map(([product,qty])=>`<li class="line">${image(product)}<div class="line-copy"><a href="#/product/${product.id}">${product.name}</a><small>${won(product.price)} / 개</small>
-    ${editable?`<form class="line-qty" data-line="${product.id}"><label class="sr" for="qty-${product.id}">수량</label><input id="qty-${product.id}" inputmode="numeric" pattern="[0-9]+" maxlength="18" required value="${qty}"><button type="submit">변경</button></form>`:`<small>수량 ${format.format(qty)}개</small>`}</div>
+    ${editable?`<form class="line-qty" data-line="${product.id}"><label class="sr" for="qty-${product.id}">수량</label><input id="qty-${product.id}" inputmode="numeric" pattern="[0-9]+" maxlength="21" required value="${qty}"><button type="submit">변경</button></form>`:`<small>수량 ${format.format(qty)}개</small>`}</div>
     <div class="line-amount"><strong>${won(product.price*qty)}</strong>${editable?`<button type="button" data-remove="${product.id}">삭제</button>`:''}</div></li>`).join('');
 }
 
 function cart() {
   const lines=cartItems();
   const amount=total(lines);
-  const unavailable=stockIssue(lines,state.kit.orders);
+  const issue=checkoutIssue(lines);
   return `${financeBand()}<div class="section-head page-title"><h1>장바구니</h1><span>${lines.length}종</span></div>
     ${lines.length?`<div class="order-layout"><ul class="lines">${linesMarkup(lines,canOrder())}</ul><section class="summary"><h2>주문 예상 금액</h2>
       <p><span>상품 합계</span><strong>${won(amount)}</strong></p><p class="grand"><span>결제 금액</span><strong>${won(amount)}</strong></p>
-      ${!canOrder()?'<p class="error">타임어택이 종료되었습니다.</p>':unavailable?`<p class="error">${unavailable.name} 상품이 구매 한도를 초과했습니다.</p>`:`<p class="error" data-cart-warning ${amount<=balance()?'hidden':''}>잔액이 부족합니다.</p><a class="button orange" data-cart-checkout href="#/checkout" ${amount>balance()?'hidden':''}>결제하기</a>`}
+      <p class="error" data-cart-warning ${issue?'':'hidden'}>${issue}</p><a class="button orange" data-cart-checkout href="#/checkout" ${issue?'hidden':''}>결제하기</a>
       <a class="continue" href="#/?all=1">상품 더 둘러보기</a></section></div>`:'<div class="empty"><span>장바구니에 담긴 상품이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
 }
 
 function checkoutLines(params) {
+  if(directFinish(params)) {
+    const qty=remainderQuantity();
+    return qty?[[remainderProduct,qty]]:[];
+  }
   const product=byId.get(params.get('item'));
   if(!product) return params.has('item')?[]:cartItems();
   const qty=params.get('qty')??'';
-  return /^\d{1,18}$/.test(qty)&&BigInt(qty)>0n?[[product,BigInt(qty)]]:[];
+  return quantityPattern.test(qty)&&BigInt(qty)>0n?[[product,BigInt(qty)]]:[];
 }
 
 function checkout(params) {
@@ -210,12 +245,12 @@ function checkout(params) {
   if(!lines.length) return cart();
   const amount=total(lines);
   return `${financeBand()}<div class="section-head page-title"><h1>결제</h1></div><div class="order-layout">
-    <div><ul class="lines">${linesMarkup(lines,false)}</ul><section class="bank-panel">
+    <div><ul class="lines" data-checkout-lines>${linesMarkup(lines,false)}</ul><section class="bank-panel">
       <h2>${icon('pin')} 지역 은행 안내</h2>
       <div class="bank-input"><label class="sr" for="region">지역 선택</label><select id="region"><option value="">지역 선택</option>${regions.map(([name],i)=>`<option value="${i}" ${state.region===String(i)?'selected':''}>${name}</option>`).join('')}</select><button class="button outline" data-locate>${icon('pin')} 내 위치 사용</button></div>
       <p id="bank-status" class="bank-status" aria-live="polite"></p><small>지도 데이터 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></small>
     </section></div>
-    <section class="summary"><h2>결제 금액</h2><p class="grand"><span>결제</span><strong>${won(amount)}</strong></p><p><span>결제 후 잔액</span><strong data-checkout-balance>${won(balance()-amount)}</strong></p>
+    <section class="summary"><h2>결제 금액</h2><p class="grand"><span>결제</span><strong data-checkout-total>${won(amount)}</strong></p><p><span>결제 후 잔액</span><strong data-checkout-balance>${won(balance()-amount)}</strong></p>
       <small class="checkout-note">실제 결제 없음</small>
       <div class="device-notify" id="device-notify">${notificationPanel()}</div>
       <button class="button orange" data-pay ${amount>balance()?'disabled':''}>${amount>balance()?'잔액 부족':'결제 확정'}</button><a class="continue" href="#/cart">장바구니 가기</a></section></div>`;
@@ -259,17 +294,15 @@ function updateBank() {
   status.textContent=state.bank?`${state.bank.name} · 약 ${format.format(state.bank.meters)}m`:availability[state.bankState];
   const button=$('[data-pay]');
   if(button) {
-    const lines=checkoutLines(params);
-    const tooMany=stockIssue(lines,state.kit.orders);
-    const canPay=total(lines)<=balance();
-    button.disabled=!canOrder()||!canPay||Boolean(tooMany)||state.bankState==='loading'||state.paying;
-    button.textContent=!canOrder()?'타임어택 종료':tooMany?'구매 한도 초과':canPay?'결제 확정':'잔액 부족';
+    const issue=checkoutIssue(checkoutLines(params));
+    button.disabled=Boolean(issue)||state.bankState==='loading'||state.paying;
+    button.textContent=issue||'결제 확정';
   }
 }
 
 function quantity() {
   const value=$('#quantity')?.value??'';
-  return /^\d{1,18}$/.test(value)?BigInt(value):0n;
+  return quantityPattern.test(value)?BigInt(value):0n;
 }
 function detailTotal() {
   const product=byId.get(route?.split('/')[2]);
@@ -281,6 +314,10 @@ function add(id,qty,replace=false) {
   if(!product||qty<=0n) { toast('수량은 1개 이상이어야 합니다.'); return; }
   const previous=BigInt(state.kit.cart[id]??0);
   const next=qty+(replace?0n:previous);
+  if(next>previous&&exceedsLimit(product.price*next)) {
+    toast('타임어택 주문 한도를 초과했습니다.');
+    return;
+  }
   if(next>available(product)) {
     toast(`장바구니에 담을 수 있는 최대 수량은 ${format.format(available(product))}개입니다.`);
     return;
@@ -335,6 +372,11 @@ function notificationPanel(status=notificationStatus()) {
   return `<button type="button" class="button outline" data-alert-permission>${status==='error'?'알림 설정 다시 시도':'기기 알림 켜기'}</button>`;
 }
 
+window.addEventListener('market-notification-status',()=>{
+  const panel=$('#device-notify');
+  if(panel) panel.innerHTML=notificationPanel();
+});
+
 async function sendReceipt(order) {
   const sent=await deliverNotification({
     title:order.bank?`머스크 마켓 · ${order.bank.name}`:'머스크 마켓 · 결제 완료',
@@ -348,7 +390,7 @@ async function sendReceipt(order) {
 }
 
 function receipt(order,cleared=false) {
-  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">${cleared?'머스크가 파산했습니다!':'결제 완료'}</h2>${cleared?`<p>${timeDisplay(remainingMs(state.run))} 남기고 클리어했습니다.</p>`:`<p>잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>`}
+  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">${cleared?'머스크가 파산했습니다!':'결제 완료'}</h2>${cleared?(currentRun()?`<p>${timeDisplay(remainingMs(state.run))} 남기고 클리어했습니다.</p>`:'<p>남은 잔액 0원</p>'):`<p>잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>`}
   <div class="bank-note">${icon('pin')} <span>${order.bank?`가까운 은행 · <strong>${escape(order.bank.name)}</strong><br><small>선택 위치에서 약 ${format.format(order.bank.meters)}m</small>`:'지역 은행 정보 없음'}</span></div>
   <p id="receipt-alert" class="notify-status" role="status"></p><form method="dialog"><button class="button orange">확인</button></form>`;
   dialog.dataset.order=order.id;
@@ -381,13 +423,12 @@ function commitPayment(checkoutParams,reviewed,runId) {
   const lines=checkoutLines(checkoutParams);
   if(reviewed!==cartSignature(lines)) {
     render();
-    toast('장바구니가 변경되었습니다. 결제 상품을 다시 확인해주세요.');
+    toast('결제 금액을 다시 확인해주세요.');
     return;
   }
+  const issue=checkoutIssue(lines);
+  if(issue) { toast(issue); updateBank(); return; }
   const amount=total(lines);
-  const unavailable=stockIssue(lines,state.kit.orders);
-  if(unavailable) { toast(`${unavailable.name} 상품이 구매 한도를 초과했습니다.`); updateBank(); return; }
-  if(!amount||amount>balance()) { toast('잔액이 부족합니다.'); return; }
   const now=Date.now();
   if(!canOrder(now)) { void tickAttack(); return; }
   const order={
@@ -395,8 +436,12 @@ function commitPayment(checkoutParams,reviewed,runId) {
     items:lines.map(([p,q])=>[p.id,String(q)]),bank:state.bank,
   };
   state.kit.orders.unshift(order);
-  if(!checkoutParams.has('item')) state.kit.cart={};
-  const cleared=Boolean(runId&&finishRun(state.run,now,balance()));
+  if(!checkoutParams.has('item')&&!directFinish(checkoutParams)) state.kit.cart={};
+  const cleared=balance()===0n;
+  if(cleared) {
+    if(runId) finishRun(state.run,now,0n);
+    else state.shopKit.completedBudget=String(purchased());
+  }
   saveKit();
   location.hash='/orders';
   receipt(order,cleared);
@@ -564,8 +609,11 @@ main.addEventListener('click',event=>{
     if(qty<=0n) { toast('수량은 1개 이상이어야 합니다.'); return; }
     const product=byId.get(data.buy);
     if(qty>available(product)) { toast('이 상품의 구매 한도를 초과했습니다.'); return; }
-    if(product.price*qty>balance()) { toast('결제에 필요한 잔액이 부족합니다.'); return; }
-    location.hash=`/checkout?${new URLSearchParams({item:data.buy,qty:String(qty)})}`;
+    const issue=checkoutIssue([[product,qty]]);
+    if(issue) { toast(issue); return; }
+    location.hash=isRemainder(product)&&qty===remainderQuantity()
+      ?'/checkout?finish=1'
+      :`/checkout?${new URLSearchParams({item:data.buy,qty:String(qty)})}`;
   }
   if('more' in data) showMore(button,event.detail===0);
   if(data.remove) void changeCart(()=>{
@@ -576,7 +624,7 @@ main.addEventListener('click',event=>{
   });
   if(data.step || data.max) {
     const product=byId.get(route.split('/')[2]);
-    const left=available(product);
+    const left=affordable(product);
     const next=data.max?BigInt(data.max):quantity()+BigInt(data.step);
     $('#quantity').value=String(left===0n?0n:next<1n?1n:next>left?left:next);
     detailTotal();
@@ -597,7 +645,7 @@ main.addEventListener('submit',event=>{
   if(!event.target.matches('[data-line]')) return;
   event.preventDefault();
   const value=event.target.querySelector('input').value;
-  if(/^\d{1,18}$/.test(value)) void changeCart(()=>add(event.target.dataset.line,BigInt(value),true));
+  if(quantityPattern.test(value)) void changeCart(()=>add(event.target.dataset.line,BigInt(value),true));
 });
 main.addEventListener('input',event=>{if(event.target.id==='quantity') detailTotal();});
 main.addEventListener('error',event=>{
@@ -649,7 +697,20 @@ function showCurrentWealth() {
     '[data-fx]':rateDisplay(),
   };
   const remaining=$('[data-checkout-balance]');
-  if(remaining) values['[data-checkout-balance]']=won(balance()-total(checkoutLines(params)));
+  if(remaining) {
+    const lines=checkoutLines(params);
+    const amount=total(lines);
+    values['[data-checkout-balance]']=won(balance()-amount);
+    if(directFinish(params)) {
+      values['[data-checkout-total]']=won(amount);
+      $('[data-checkout-lines]').innerHTML=linesMarkup(lines,false);
+    }
+  }
+  const finish=$('[data-finish-balance]');
+  if(finish) {
+    finish.hidden=!remainderQuantity();
+    finish.textContent=remainderLabel();
+  }
   for(const [selector,value] of Object.entries(values)) {
     const field=$(selector);
     if(field&&field.textContent!==value) field.textContent=value;
@@ -664,14 +725,17 @@ function showCurrentWealth() {
   if(max) {
     const next=affordable(byId.get(route.split('/')[2]));
     max.dataset.max=String(next);
-    max.disabled=next===0n;
-    $('[data-buy]').disabled=next===0n;
+    for(const control of main.querySelectorAll('[data-buy],[data-detail-add],.quantity button,.quantity input')) {
+      control.disabled=next===0n;
+    }
   }
   const checkoutLink=$('[data-cart-checkout]');
   if(checkoutLink) {
-    const tooExpensive=total(cartItems())>balance();
-    checkoutLink.hidden=tooExpensive;
-    $('[data-cart-warning]').hidden=!tooExpensive;
+    const issue=checkoutIssue(cartItems());
+    checkoutLink.hidden=Boolean(issue);
+    const warning=$('[data-cart-warning]');
+    warning.hidden=!issue;
+    warning.textContent=issue;
   }
   if(remaining) updateBank();
 }
@@ -720,8 +784,9 @@ function renderAttackHud() {
   hud.hidden=!run;
   if(!run) { hud.replaceChildren(); return; }
   const result=status==='won'?'클리어':status==='lost'?'시간 초과':'';
-  hud.innerHTML=`<div class="wrap attack-hud-inner"><span class="attack-tag">타임어택 · ${difficulties[run.difficulty].label}</span>
+  hud.innerHTML=`<div class="wrap attack-hud-inner"><span class="attack-tag">타임어택 · ${difficulties[run.difficulty]?.label??'직접 설정'}</span>
     ${result?`<strong role="status">${result}</strong>`:`<strong class="attack-clock" role="timer" aria-label="남은 시간">${timeDisplay(remainingMs(run))}</strong>`}
+    ${result?'':`<small class="attack-cap">주문당 ${limitText(threshold())} 미만</small>`}
     <div class="attack-actions">${result?'<button type="button" class="button orange" data-open-attack>다시 도전</button>':''}<button type="button" class="button outline" data-exit-attack>일반 모드</button></div></div>`;
 }
 
@@ -742,16 +807,38 @@ function showAttackMenu() {
   delete dialog.dataset.failure;
   delete dialog.dataset.order;
   dialog.innerHTML=`<h2 id="dialog-title">타임어택</h2><p>시간 안에 잔액을 0원으로 만드세요.</p>
-    <div class="attack-levels">${Object.entries(difficulties).map(([id,{label,seconds}])=>`<button type="button" class="button outline" data-start-attack="${id}"><strong>${label}</strong><span>${seconds/60}분</span></button>`).join('')}</div>
+    <div class="attack-levels">${Object.entries(difficulties).map(([id,{label,seconds}])=>`<button type="button" class="button outline" data-start-attack="${id}"><strong>${label}</strong><span>${seconds/60}분</span><small>${limitText(orderThreshold(seconds))} 미만</small></button>`).join('')}</div>
+    <form id="custom-attack" class="custom-attack">
+      <strong>시간 직접 설정</strong>
+      <div class="custom-fields">
+        <label><input type="number" name="minutes" min="0" max="60" required value="2" inputmode="numeric" aria-label="분">분</label>
+        <label><input type="number" name="seconds" min="0" max="59" required value="0" inputmode="numeric" aria-label="초">초</label>
+        <button class="button orange" type="submit">시작</button>
+      </div>
+      <output aria-live="polite"></output>
+    </form>
     ${!currentRun()&&state.run?`<button type="button" class="button outline attack-resume" data-resume-attack>${runStatus(state.run)==='running'?'이어서 하기':'지난 결과 보기'}</button>`:''}
     <form method="dialog"><button class="button outline">닫기</button></form>`;
+  updateCustomDuration();
   if(!dialog.open) dialog.showModal();
 }
 
-async function startAttack(difficulty) {
-  if(!isDifficulty(difficulty)) return;
+function updateCustomDuration() {
+  const form=$('#custom-attack');
+  if(!form) return null;
+  const duration=form.elements.minutes.valueAsNumber*60+form.elements.seconds.valueAsNumber;
+  const valid=validDuration(duration)&&form.checkValidity();
+  form.querySelector('output').textContent=valid
+    ?`주문당 ${limitText(orderThreshold(duration))} 미만`
+    :`${customMinSeconds}초~${customMaxSeconds/60}분 사이로 설정하세요.`;
+  form.querySelector('button').disabled=!valid;
+  return valid?duration:null;
+}
+
+async function startAttack(difficulty,duration) {
+  if(!isDifficulty(difficulty)&&!(difficulty==='custom'&&validDuration(duration))) return;
   await purchaseLock(()=>{
-    state.run=beginRun(crypto.randomUUID(),difficulty,liveBudget(),{...state.wealth});
+    state.run=beginRun(crypto.randomUUID(),difficulty,liveBudget(),{...state.wealth},Date.now(),duration);
     save('time-attack',state.run);
     dialog.close();
     chooseAttackMode(true);
@@ -829,6 +916,13 @@ async function tickAttack() {
 hud.addEventListener('click',event=>{
   if(event.target.closest('[data-open-attack]')) showAttackMenu();
   if(event.target.closest('[data-exit-attack]')) chooseAttackMode(false);
+});
+dialog.addEventListener('input',updateCustomDuration);
+dialog.addEventListener('submit',event=>{
+  if(event.target.id!=='custom-attack') return;
+  event.preventDefault();
+  const duration=updateCustomDuration();
+  if(duration!==null) void startAttack('custom',duration);
 });
 dialog.addEventListener('click',event=>{
   const start=event.target.closest('[data-start-attack]');

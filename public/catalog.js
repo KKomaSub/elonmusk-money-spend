@@ -1,4 +1,4 @@
-import { additions, newCategories, stockFor } from './catalog-extra.js?v=3';
+import { additions, newCategories, stockFor } from './catalog-extra.js?v=5';
 import { photos } from './photos.js';
 
 export const categories = [
