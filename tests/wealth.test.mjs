@@ -47,3 +47,26 @@ test('wealth refreshes after 30 seconds and reuses the exchange rate',async()=>{
     else globalThis.caches=originalCaches;
   }
 });
+
+test('ranking API returns 200 peer fortunes and excludes Musk',async()=>{
+  const originalFetch=globalThis.fetch;
+  const originalCaches=globalThis.caches;
+  globalThis.caches={default:{match:async()=>undefined,put:async()=>{}}};
+  globalThis.fetch=async url=>{
+    assert.equal(url.searchParams.get('limit'),'201');
+    const values=Array.from({length:201},(_,i)=>({uri:i===0?'elon-musk':`peer-${i}`,finalWorth:250-i}));
+    return Response.json({personList:{personsLists:values}});
+  };
+  try {
+    const response=await worker.fetch(new Request('https://musk-market.test/api/ranks'),{},{waitUntil(){}});
+    assert.equal(response.status,200);
+    const {worths}=await response.json();
+    assert.equal(worths.length,200);
+    assert.equal(worths[0],249000000);
+    assert.equal(worths[199],50000000);
+  } finally {
+    globalThis.fetch=originalFetch;
+    if(originalCaches===undefined) delete globalThis.caches;
+    else globalThis.caches=originalCaches;
+  }
+});

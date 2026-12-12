@@ -76,6 +76,28 @@ async function wealth(request, ctx) {
   return json(data);
 }
 
+async function ranks(request,ctx) {
+  const cache=caches.default;
+  const key=new Request(new URL('/api/ranks',request.url));
+  const previous=await cache.match(key);
+  if(previous) return json(await previous.json());
+  try {
+    const endpoint=new URL(forbesFeed);
+    endpoint.searchParams.set('limit','201');
+    const data=await (await resource(endpoint,'application/json',6500)).json();
+    const rows=data.personList?.personsLists;
+    if(!Array.isArray(rows)) throw new Error('Missing Forbes ranks');
+    const worths=rows.filter(p=>p.uri!=='elon-musk'&&Number.isFinite(p.finalWorth)&&p.finalWorth>0)
+      .map(p=>Math.round(p.finalWorth*1e6)).sort((a,b)=>b-a).slice(0,200);
+    if(worths.length!==200) throw new Error('Incomplete Forbes ranks');
+    const estimates={worths};
+    ctx.waitUntil(cache.put(key,Response.json(estimates,{headers:{'Cache-Control':'public, max-age=180'}})));
+    return json(estimates);
+  } catch {
+    return json({error:'unavailable'},503);
+  }
+}
+
 export function distance(aLat,aLon,bLat,bLon) {
   const rad=Math.PI/180;
   const x=Math.sin((bLat-aLat)*rad/2)**2+Math.cos(aLat*rad)*Math.cos(bLat*rad)*Math.sin((bLon-aLon)*rad/2)**2;
@@ -176,9 +198,11 @@ async function bank(request,ctx) {
 export default {
   async fetch(request,env,ctx) {
     const route = new URL(request.url).pathname;
-    if (route==='/api/wealth' || route==='/api/banks') {
+    if (route==='/api/wealth' || route==='/api/banks' || route==='/api/ranks') {
       if (request.method!=='GET') return new Response(null,{status:405,headers:{Allow:'GET'}});
-      return route==='/api/wealth'?wealth(request,ctx):bank(request,ctx);
+      if(route==='/api/wealth') return wealth(request,ctx);
+      if(route==='/api/ranks') return ranks(request,ctx);
+      return bank(request,ctx);
     }
     return env.ASSETS.fetch(request);
   },

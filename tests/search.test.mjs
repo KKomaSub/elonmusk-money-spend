@@ -10,3 +10,13 @@ test('search suggestions understand model number punctuation and favor term pref
   assert.deepEqual(searchSuggestions('',terms,['백악관']),['백악관']);
   assert.deepEqual(searchSuggestions('없음',terms,[]),[]);
 });
+
+test('initial consonants work in results and suggestions, including mixed terms',async()=>{
+  const {prepareSearch}=await import('../public/search.js');
+  const terms=['테슬라 로드스터','오레오','미국 백악관','GeForce RTX 5090'];
+  assert.deepEqual(terms.filter(prepareSearch('ㅌㅅㄹ ㄹㄷㅅㅌ')),['테슬라 로드스터']);
+  assert.ok(prepareSearch('오ㄹㅇ')('오레오'));
+  assert.ok(prepareSearch('ㅂㅇㄱ')('미국 백악관'));
+  assert.ok(prepareSearch('rtx 5090')('GeForce RTX 5090'));
+  assert.deepEqual(searchSuggestions('ㅇㄹㅇ',terms,[]),['오레오']);
+});

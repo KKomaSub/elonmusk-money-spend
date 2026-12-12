@@ -1,5 +1,6 @@
 import { categories, products, byId, featured } from './catalog.js?v=3';
-import { normalizeSearch as normalize, searchSuggestions } from './search.js';
+import { prepareSearch, searchSuggestions } from './search.js?v=4';
+import { beginRun, difficulties, emptyKit, finishRun, isDifficulty, remainingMs, runStatus, timeDisplay, validRun, worldRank } from './time-attack.js';
 import { rates } from './wealth.js';
 import { formatWon } from './prices.js';
 import { maximumQuantity, stockIssue, stockLeft } from './inventory.js';
@@ -49,16 +50,31 @@ function save(key,value) {
 }
 
 const validWealth = data => data && /^\d{1,16}$/.test(data.usd) && BigInt(data.usd)>0n && Number.isFinite(data.krwPerUsd) && data.krwPerUsd>0 && data.krwPerUsd<100000;
+function readRun(fallback=null) {
+  const run=saved('time-attack',fallback);
+  return validRun(run)&&validWealth(run.wealth)?run:null;
+}
+
+function savedMode() {
+  try { return sessionStorage.getItem('musk-market:mode')==='attack'; } catch { return false; }
+}
+
 const state = {
-  wealth: saved('wealth',rates),
-  priceMode: saved('price-mode','number'),
-  kit: saved('kit',{cart:{},orders:[]}),
-  bank: null, bankState:'idle', region:'', bankRequest:null, limit:24,
+  wealth:saved('wealth',rates),
+  priceMode:saved('price-mode','number'),
+  shopKit:saved('kit',emptyKit()),
+  run:readRun(), attackMode:savedMode(),
+  get kit() { return this.attackMode&&this.run?this.run.kit:this.shopKit; },
+  bank:null, bankState:'idle', region:'', bankRequest:null, limit:24,
 };
-if (!validWealth(state.wealth)) state.wealth=rates;
-if (!state.kit || !state.kit.cart || !Array.isArray(state.kit.orders)) state.kit={cart:{},orders:[]};
+if(!validWealth(state.wealth)) state.wealth=rates;
+if(!state.shopKit?.cart||!Array.isArray(state.shopKit.orders)) state.shopKit=emptyKit();
+const currentRun = () => state.attackMode?state.run:null;
+const canOrder = (now=Date.now()) => !currentRun()||runStatus(state.run,now)==='running';
 const purchased = () => state.kit.orders.reduce((sum,order)=>sum+BigInt(order.total),0n);
-const budget = () => BigInt(state.wealth.usd)*BigInt(Math.round(state.wealth.krwPerUsd*1000))/1000n;
+const liveBudget = () => BigInt(state.wealth.usd)*BigInt(Math.round(state.wealth.krwPerUsd*1000))/1000n;
+const budget = () => currentRun()?BigInt(state.run.budget):liveBudget();
+const displayWealth = () => currentRun()?.wealth??state.wealth;
 const balance = () => budget()-purchased();
 const cartItems = () => Object.entries(state.kit.cart).flatMap(([id,qty])=>byId.has(id)&&/^\d{1,18}$/.test(qty)&&BigInt(qty)>0n?[[byId.get(id),BigInt(qty)]]:[]);
 const total = lines => lines.reduce((sum,[product,qty])=>sum+product.price*qty,0n);
@@ -79,7 +95,10 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>{elem.hidden=true;},3600);
 }
-function saveKit() { save('kit',state.kit); }
+function saveKit() {
+  if(currentRun()) save('time-attack',state.run);
+  else save('kit',state.shopKit);
+}
 function updateCount() {
   const current=count();
   for(const el of document.querySelectorAll('[data-count]')) {
@@ -88,9 +107,9 @@ function updateCount() {
   }
 }
 
-const usdDisplay = () => `US$${Number(BigInt(state.wealth.usd)/1000000n)/1000}B`;
+const usdDisplay = () => `US$${Number(BigInt(displayWealth().usd)/1000000n)/1000}B`;
 const rateDisplay = () => {
-  const {fxSource,krwPerUsd}=state.wealth;
+  const {fxSource,krwPerUsd}=displayWealth();
   const label=fxSource==='reference'?'예시 환율':fxSource==='stale'?'마지막 환율':'환율';
   return `${label} ₩${format.format(krwPerUsd)}`;
 };
@@ -100,7 +119,7 @@ function financeBand() {
   const pct=spentPercent();
   return `<section class="finances" aria-label="재산 및 잔액"><div class="finance-major">
       <div class="balance-label">남은 잔액</div><strong class="balance" data-balance>${won(balance())}</strong>
-      <label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label></div>
+      <div class="balance-controls"><label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label>${currentRun()?'':'<button type="button" class="button orange attack-entry" data-open-attack>타임어택</button>'}</div></div>
     <div class="finance-item"><span class="fin-icon">${icon('wallet')}</span><div><small>포브스 추정 재산</small><strong data-usd>${usdDisplay()}</strong><span class="fx" data-fx>${rateDisplay()}</span></div></div>
     <div class="finance-item"><span class="fin-icon">${icon('spend')}</span><div><small>지금까지 사용</small><strong>${won(purchased())}</strong><div class="progress" role="progressbar" aria-label="재산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div></div></div></section>`;
 }
@@ -114,7 +133,7 @@ function image(product) {
 
 function card(product) {
   const soldOut=available(product)===0n;
-  return `<article class="product"><a href="#/product/${product.id}" class="product-link">${image(product)}<div class="product-copy"><span>${product.label}</span><h3>${product.name}</h3><strong>${won(product.price)}</strong>${soldOut?'<small class="sold-out">구매 한도 도달</small>':''}</div></a><button class="quick" type="button" data-add="${product.id}" title="장바구니 담기" aria-label="${product.name} 장바구니 담기" ${soldOut?'disabled':''}>${icon('plus')}</button></article>`;
+  return `<article class="product"><a href="#/product/${product.id}" class="product-link">${image(product)}<div class="product-copy"><span>${product.label}</span><h3>${product.name}</h3><strong>${won(product.price)}</strong>${soldOut?'<small class="sold-out">구매 한도 도달</small>':''}</div></a><button class="quick" type="button" data-add="${product.id}" title="장바구니 담기" aria-label="${product.name} 장바구니 담기" ${soldOut||!canOrder()?'disabled':''}>${icon('plus')}</button></article>`;
 }
 
 function categoryNav(active) {
@@ -126,8 +145,8 @@ function collection(params) {
   const category=categoriesByKey.has(params.get('category'))?params.get('category'):'';
   const sort=params.get('sort')??'';
   const home=!params.has('all')&&!category&&!query;
-  const terms=query.split(/\s+/).map(normalize).filter(Boolean);
-  const matches=products.filter(item=>(!category||item.category===category)&&terms.every(term=>normalize(`${item.name} ${item.label} ${item.desc} ${item.spec}`).includes(term)));
+  const matchesQuery=prepareSearch(query);
+  const matches=products.filter(item=>(!category||item.category===category)&&matchesQuery(`${item.name} ${item.label} ${item.desc} ${item.spec}`));
   if(sort==='asc'||sort==='desc') matches.sort((a,b)=>(a.price===b.price?0:a.price>b.price?1:-1)*(sort==='asc'?1:-1));
   else matches.sort((a,b)=>(featured.includes(a.id)?featured.indexOf(a.id):999)-(featured.includes(b.id)?featured.indexOf(b.id):999));
   collectionItems=matches;
@@ -157,8 +176,8 @@ function detail(product) {
       <div>${image(product)}</div>
       <div class="detail-copy"><span class="overline">${product.label}</span><h1>${product.name}</h1><strong class="detail-price">${won(product.price)}</strong>${product.desc?`<p>${product.desc}</p>`:''}
       <dl>${product.spec?`<dt>상품 구성</dt><dd>${product.spec}</dd>`:''}<dt>구매 한도</dt><dd>${stockDetails}${product.stock.basis?`<br><span class="stock-note">${product.stock.basis}</span>`:''}${product.stock.basis&&product.stock.source?` · <a href="${escape(product.stock.source)}" target="_blank" rel="noopener">자료 ↗</a>`:''}</dd></dl>
-      <div class="detail-controls">${selectQuantity(left?1n:0n,maximum,left)}<b id="line-total">${won(left?product.price:0n)}</b></div>
-      <div class="cta"><button class="button outline" type="button" data-detail-add="${product.id}" ${left?'':'disabled'}>${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}" ${maximum?'':'disabled'}>${left?'바로 구매':'구매 한도 도달'} ${icon('arrow')}</button></div></div>
+      <div class="detail-controls">${selectQuantity(left?1n:0n,canOrder()?maximum:0n,canOrder()?left:0n)}<b id="line-total">${won(left?product.price:0n)}</b></div>
+      <div class="cta"><button class="button outline" type="button" data-detail-add="${product.id}" ${left&&canOrder()?'':'disabled'}>${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}" ${maximum&&canOrder()?'':'disabled'}>${left?'바로 구매':'구매 한도 도달'} ${icon('arrow')}</button></div></div>
     </div><section class="market related"><div class="section-head"><h2>함께 둘러보기</h2></div><div class="product-grid">${others.map(card).join('')}</div></section>`;
 }
 
@@ -173,9 +192,9 @@ function cart() {
   const amount=total(lines);
   const unavailable=stockIssue(lines,state.kit.orders);
   return `${financeBand()}<div class="section-head page-title"><h1>장바구니</h1><span>${lines.length}종</span></div>
-    ${lines.length?`<div class="order-layout"><ul class="lines">${linesMarkup(lines,true)}</ul><section class="summary"><h2>주문 예상 금액</h2>
+    ${lines.length?`<div class="order-layout"><ul class="lines">${linesMarkup(lines,canOrder())}</ul><section class="summary"><h2>주문 예상 금액</h2>
       <p><span>상품 합계</span><strong>${won(amount)}</strong></p><p class="grand"><span>결제 금액</span><strong>${won(amount)}</strong></p>
-      ${unavailable?`<p class="error">${unavailable.name} 상품이 구매 한도를 초과했습니다.</p>`:`<p class="error" data-cart-warning ${amount<=balance()?'hidden':''}>잔액이 부족합니다.</p><a class="button orange" data-cart-checkout href="#/checkout" ${amount>balance()?'hidden':''}>결제하기</a>`}
+      ${!canOrder()?'<p class="error">타임어택이 종료되었습니다.</p>':unavailable?`<p class="error">${unavailable.name} 상품이 구매 한도를 초과했습니다.</p>`:`<p class="error" data-cart-warning ${amount<=balance()?'hidden':''}>잔액이 부족합니다.</p><a class="button orange" data-cart-checkout href="#/checkout" ${amount>balance()?'hidden':''}>결제하기</a>`}
       <a class="continue" href="#/?all=1">상품 더 둘러보기</a></section></div>`:'<div class="empty"><span>장바구니에 담긴 상품이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
 }
 
@@ -203,7 +222,7 @@ function checkout(params) {
 }
 
 function orders() {
-  return `${financeBand()}<div class="section-head page-title"><h1>주문내역</h1>${state.kit.orders.length?'<button class="button outline" data-reset>게임 초기화</button>':''}</div>
+  return `${financeBand()}<div class="section-head page-title"><h1>주문내역</h1>${state.kit.orders.length&&!currentRun()?'<button class="button outline" data-reset>게임 초기화</button>':''}</div>
     ${state.kit.orders.length?`<div class="orders">${state.kit.orders.map(order=>`<article><div class="order-title"><div><strong>${dateStr(order.date)}</strong><small>결제 완료${order.bank?' · '+escape(order.bank.name):''}</small></div><strong>${won(BigInt(order.total))}</strong></div><ul class="lines">${linesMarkup(order.items.flatMap(([id,qty])=>byId.has(id)?[[byId.get(id),BigInt(qty)]]:[]),false)}</ul></article>`).join('')}</div>`:'<div class="empty"><span>주문내역이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
 }
 
@@ -221,6 +240,7 @@ function render({jump=false,focus=false}={}) {
   main.innerHTML=page==='product'?detail(byId.get(id)):page==='cart'?cart():page==='checkout'?checkout(params):page==='orders'?orders():collection(params);
   updateCount();
   updateBank();
+  renderAttackHud();
   for(const link of document.querySelectorAll('.mobile-nav a')) {
     const active=link.hash==='#/'?!page&&!query:link.hash===location.hash;
     if(active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
@@ -242,8 +262,8 @@ function updateBank() {
     const lines=checkoutLines(params);
     const tooMany=stockIssue(lines,state.kit.orders);
     const canPay=total(lines)<=balance();
-    button.disabled=!canPay||Boolean(tooMany)||state.bankState==='loading'||state.paying;
-    button.textContent=tooMany?'구매 한도 초과':canPay?'결제 확정':'잔액 부족';
+    button.disabled=!canOrder()||!canPay||Boolean(tooMany)||state.bankState==='loading'||state.paying;
+    button.textContent=!canOrder()?'타임어택 종료':tooMany?'구매 한도 초과':canPay?'결제 확정':'잔액 부족';
   }
 }
 
@@ -327,18 +347,37 @@ async function sendReceipt(order) {
   }
 }
 
-function receipt(order) {
-  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">결제 완료</h2><p>잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>
+function receipt(order,cleared=false) {
+  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">${cleared?'머스크가 파산했습니다!':'결제 완료'}</h2>${cleared?`<p>${timeDisplay(remainingMs(state.run))} 남기고 클리어했습니다.</p>`:`<p>잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>`}
   <div class="bank-note">${icon('pin')} <span>${order.bank?`가까운 은행 · <strong>${escape(order.bank.name)}</strong><br><small>선택 위치에서 약 ${format.format(order.bank.meters)}m</small>`:'지역 은행 정보 없음'}</span></div>
   <p id="receipt-alert" class="notify-status" role="status"></p><form method="dialog"><button class="button orange">확인</button></form>`;
   dialog.dataset.order=order.id;
   dialog.showModal();
+  if(cleared) celebrate();
   if(notificationStatus()==='enabled') void sendReceipt(order);
 }
 
-function commitPayment(checkoutParams,reviewed) {
-  if(location.hash.slice(1).split('?')[0]!=='/checkout') return;
-  state.kit=saved('kit',state.kit);
+function reloadKit(runId) {
+  if((currentRun()?.id??null)!==runId) return false;
+  if(runId) {
+    const latest=readRun(state.run);
+    if(latest?.id!==runId) return false;
+    state.run=latest;
+  } else {
+    state.shopKit=saved('kit',state.shopKit);
+  }
+  return true;
+}
+
+function changeCart(change) {
+  const runId=currentRun()?.id??null;
+  return purchaseLock(()=>{
+    if(reloadKit(runId)&&canOrder()) change();
+  });
+}
+
+function commitPayment(checkoutParams,reviewed,runId) {
+  if(location.hash.slice(1).split('?')[0]!=='/checkout'||!reloadKit(runId)) return;
   const lines=checkoutLines(checkoutParams);
   if(reviewed!==cartSignature(lines)) {
     render();
@@ -349,21 +388,24 @@ function commitPayment(checkoutParams,reviewed) {
   const unavailable=stockIssue(lines,state.kit.orders);
   if(unavailable) { toast(`${unavailable.name} 상품이 구매 한도를 초과했습니다.`); updateBank(); return; }
   if(!amount||amount>balance()) { toast('잔액이 부족합니다.'); return; }
+  const now=Date.now();
+  if(!canOrder(now)) { void tickAttack(); return; }
   const order={
-    id:crypto.randomUUID(),date:new Date().toISOString(),total:String(amount),
+    id:crypto.randomUUID(),date:new Date(now).toISOString(),total:String(amount),
     items:lines.map(([p,q])=>[p.id,String(q)]),bank:state.bank,
   };
   state.kit.orders.unshift(order);
   if(!checkoutParams.has('item')) state.kit.cart={};
+  const cleared=Boolean(runId&&finishRun(state.run,now,balance()));
   saveKit();
   location.hash='/orders';
-  receipt(order);
+  receipt(order,cleared);
 }
 
 const cartSignature=lines=>lines.map(([product,qty])=>`${product.id}:${qty}`).join('|');
 
 async function pay() {
-  if(state.bankState==='loading'||state.paying) return;
+  if(!canOrder()||state.bankState==='loading'||state.paying) return;
   if(!state.bank && state.bankState==='idle') {
     $('#region')?.focus();
     toast('지역을 선택하거나 내 위치를 사용하세요.');
@@ -371,11 +413,11 @@ async function pay() {
   }
   const checkoutParams=params;
   const reviewed=cartSignature(checkoutLines(checkoutParams));
+  const runId=currentRun()?.id??null;
   state.paying=true;
   updateBank();
   try {
-    if(navigator.locks) await navigator.locks.request('musk-market:purchase',()=>commitPayment(checkoutParams,reviewed));
-    else commitPayment(checkoutParams,reviewed);
+    await purchaseLock(()=>commitPayment(checkoutParams,reviewed,runId));
   } finally {
     state.paying=false;
     updateBank();
@@ -387,7 +429,7 @@ function doReset() {
   dialog.returnValue='';
   dialog.addEventListener('close',()=>{
     if(dialog.returnValue!=='reset') return;
-    state.kit={orders:[],cart:{}};
+    state.shopKit=emptyKit();
     saveKit();
     location.hash='/';
     toast('게임을 초기화했습니다.');
@@ -510,9 +552,14 @@ main.addEventListener('click',event=>{
   const button=event.target.closest('button');
   if(!button) return;
   const data=button.dataset;
-  if(data.add) add(data.add,1n);
-  if(data.detailAdd) add(data.detailAdd,quantity());
+  if('openAttack' in data) showAttackMenu();
+  if(data.add) void changeCart(()=>add(data.add,1n));
+  if(data.detailAdd) {
+    const qty=quantity();
+    void changeCart(()=>add(data.detailAdd,qty));
+  }
   if(data.buy) {
+    if(!canOrder()) return;
     const qty=quantity();
     if(qty<=0n) { toast('수량은 1개 이상이어야 합니다.'); return; }
     const product=byId.get(data.buy);
@@ -521,12 +568,12 @@ main.addEventListener('click',event=>{
     location.hash=`/checkout?${new URLSearchParams({item:data.buy,qty:String(qty)})}`;
   }
   if('more' in data) showMore(button,event.detail===0);
-  if(data.remove) {
+  if(data.remove) void changeCart(()=>{
     delete state.kit.cart[data.remove];
     saveKit();
     render();
     toast('장바구니에서 상품을 삭제했습니다.');
-  }
+  });
   if(data.step || data.max) {
     const product=byId.get(route.split('/')[2]);
     const left=available(product);
@@ -550,7 +597,7 @@ main.addEventListener('submit',event=>{
   if(!event.target.matches('[data-line]')) return;
   event.preventDefault();
   const value=event.target.querySelector('input').value;
-  if(/^\d{1,18}$/.test(value)) add(event.target.dataset.line,BigInt(value),true);
+  if(/^\d{1,18}$/.test(value)) void changeCart(()=>add(event.target.dataset.line,BigInt(value),true));
 });
 main.addEventListener('input',event=>{if(event.target.id==='quantity') detailTotal();});
 main.addEventListener('error',event=>{
@@ -585,8 +632,13 @@ main.addEventListener('change',event=>{
 window.addEventListener('hashchange',navigate);
 window.addEventListener('storage',event=>{
   if(event.key==='musk-market:kit') {
-    state.kit=saved('kit',{cart:{},orders:[]});
+    state.shopKit=saved('kit',emptyKit());
+    if(!currentRun()) render();
+  }
+  if(event.key==='musk-market:time-attack'&&state.attackMode) {
+    state.run=readRun();
     render();
+    void tickAttack();
   }
 });
 
@@ -641,7 +693,7 @@ async function syncWealth() {
     });
     if(data.usd!==state.wealth.usd||data.krwPerUsd!==state.wealth.krwPerUsd||data.fxSource!==state.wealth.fxSource) {
       state.wealth=data;
-      showCurrentWealth();
+      if(!currentRun()) showCurrentWealth();
       save('wealth',data);
     } else {
       state.wealth=data;
@@ -653,7 +705,150 @@ async function syncWealth() {
   }
 }
 
+const hud=$('#attack-hud');
+let renderedHud='';
+let shownFailure='';
+let expiring=false;
+const purchaseLock = change => navigator.locks?navigator.locks.request('musk-market:purchase',change):Promise.resolve(change());
+
+function renderAttackHud() {
+  const run=currentRun();
+  const status=runStatus(run);
+  const key=run?`${run.id}:${status}`:'';
+  if(key===renderedHud) return;
+  renderedHud=key;
+  hud.hidden=!run;
+  if(!run) { hud.replaceChildren(); return; }
+  const result=status==='won'?'클리어':status==='lost'?'시간 초과':'';
+  hud.innerHTML=`<div class="wrap attack-hud-inner"><span class="attack-tag">타임어택 · ${difficulties[run.difficulty].label}</span>
+    ${result?`<strong role="status">${result}</strong>`:`<strong class="attack-clock" role="timer" aria-label="남은 시간">${timeDisplay(remainingMs(run))}</strong>`}
+    <div class="attack-actions">${result?'<button type="button" class="button orange" data-open-attack>다시 도전</button>':''}<button type="button" class="button outline" data-exit-attack>일반 모드</button></div></div>`;
+}
+
+function chooseAttackMode(active) {
+  state.attackMode=active;
+  try { sessionStorage.setItem('musk-market:mode',active?'attack':'shop'); } catch { /* Keep the mode for this tab. */ }
+  dismissSuggestions();
+  clearTimeout(navigationTimer);
+  clearTimeout(moreTimer);
+  main.removeAttribute('aria-busy');
+  $('#view-loading').hidden=true;
+  if(location.hash!=='#/') location.hash='/';
+  else { state.limit=24; render({jump:true,focus:true}); }
+}
+
+function showAttackMenu() {
+  state.run=readRun(state.run);
+  delete dialog.dataset.failure;
+  delete dialog.dataset.order;
+  dialog.innerHTML=`<h2 id="dialog-title">타임어택</h2><p>시간 안에 잔액을 0원으로 만드세요.</p>
+    <div class="attack-levels">${Object.entries(difficulties).map(([id,{label,seconds}])=>`<button type="button" class="button outline" data-start-attack="${id}"><strong>${label}</strong><span>${seconds/60}분</span></button>`).join('')}</div>
+    ${!currentRun()&&state.run?`<button type="button" class="button outline attack-resume" data-resume-attack>${runStatus(state.run)==='running'?'이어서 하기':'지난 결과 보기'}</button>`:''}
+    <form method="dialog"><button class="button outline">닫기</button></form>`;
+  if(!dialog.open) dialog.showModal();
+}
+
+async function startAttack(difficulty) {
+  if(!isDifficulty(difficulty)) return;
+  await purchaseLock(()=>{
+    state.run=beginRun(crypto.randomUUID(),difficulty,liveBudget(),{...state.wealth});
+    save('time-attack',state.run);
+    dialog.close();
+    chooseAttackMode(true);
+    void tickAttack();
+  });
+}
+
+async function showFailure(run) {
+  if(shownFailure===run.id) return;
+  shownFailure=run.id;
+  delete dialog.dataset.order;
+  dialog.dataset.failure=run.id;
+  const left=balance();
+  dialog.innerHTML=`<h2 id="dialog-title">머스크가 파산하지 못하였습니다</h2><p id="attack-rank" role="status" hidden></p>
+    <p>남은 잔액 <strong>${won(left)}</strong></p><div class="cta attack-failure-actions">
+    <button type="button" class="button orange" data-open-attack>다시 도전</button>
+    <form method="dialog"><button class="button outline">확인</button></form></div>`;
+  if(!dialog.open) dialog.showModal();
+  try {
+    const res=await fetch('/api/ranks',{signal:AbortSignal.timeout(9000)});
+    if(!res.ok) return;
+    const {worths}=await res.json();
+    const rank=worldRank(left,run.wealth.krwPerUsd,worths);
+    const line=$('#attack-rank');
+    if(!rank||!line||!dialog.open||dialog.dataset.failure!==run.id) return;
+    line.textContent=`머스크는 아직도 전세계 부자 ${rank}위입니다`;
+    line.hidden=false;
+  } catch { /* Rank is shown only when the Forbes list is available. */ }
+}
+
+function celebrate() {
+  if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const confetti=document.createElement('div');
+  const colors=['#f0592a','#ffcf65','#8bded3','#f894b2','#b8a4ff'];
+  confetti.className='attack-confetti';
+  confetti.setAttribute('aria-hidden','true');
+  confetti.innerHTML=Array.from({length:48},(_,i)=>{
+    const side=i%2===0?-1:1;
+    const travel=side*(20+Math.round(Math.random()*41));
+    return `<i style="--travel:${travel}vw;--lift:${-20-Math.round(Math.random()*29)}vh;--turn:${Math.round(Math.random()*900)-450}deg;--delay:${(i%11)*25}ms;--paper:${colors[i%colors.length]}"></i>`;
+  }).join('');
+  dialog.append(confetti);
+  setTimeout(()=>confetti.remove(),2600);
+}
+
+async function tickAttack() {
+  const run=currentRun();
+  if(!run) return;
+  const now=Date.now();
+  const status=runStatus(run,now);
+  if(status==='running') {
+    const clock=hud.querySelector('.attack-clock');
+    const remaining=remainingMs(run,now);
+    const time=timeDisplay(remaining);
+    if(clock&&clock.textContent!==time) clock.textContent=time;
+    if(clock) clock.toggleAttribute('data-urgent',remaining<=10000);
+    return;
+  }
+  if(status==='lost'&&run.status==='running'&&!expiring) {
+    expiring=true;
+    try {
+      await purchaseLock(()=>{
+        if(!reloadKit(run.id)) return;
+        if(finishRun(state.run,Date.now(),balance())) saveKit();
+        render();
+        if(state.run.status==='lost') void showFailure(state.run);
+      });
+    } finally { expiring=false; }
+  } else if(run.status==='lost') {
+    renderAttackHud();
+    void showFailure(run);
+  }
+}
+
+hud.addEventListener('click',event=>{
+  if(event.target.closest('[data-open-attack]')) showAttackMenu();
+  if(event.target.closest('[data-exit-attack]')) chooseAttackMode(false);
+});
+dialog.addEventListener('click',event=>{
+  const start=event.target.closest('[data-start-attack]');
+  if(start) {
+    for(const button of dialog.querySelectorAll('[data-start-attack]')) button.disabled=true;
+    void startAttack(start.dataset.startAttack);
+  }
+  if(event.target.closest('[data-open-attack]')) showAttackMenu();
+  if(event.target.closest('[data-resume-attack]')) {
+    dialog.close();
+    shownFailure='';
+    chooseAttackMode(true);
+    void tickAttack();
+  }
+});
+
 render({jump:true});
+void tickAttack();
+setInterval(tickAttack,250);
+document.addEventListener('visibilitychange',tickAttack);
 prepareNotifications();
 void syncWealth();
 setInterval(syncWealth,15000);
