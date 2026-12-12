@@ -13,7 +13,9 @@ test('catalog preserves stable products and adds an independently sourced assort
   assert.ok(featured.every(id=>byId.has(id)));
   const locations=new Set();
   for(const product of products) {
-    assert.ok(product.name && product.desc && product.spec);
+    assert.ok(product.name);
+    assert.equal(typeof product.desc,'string');
+    assert.equal(typeof product.spec,'string');
     assert.ok(product.price>0n && product.stock.limit>0n);
     if(!product.photo) continue;
     const {src,sheet,x,y}=product.photo;

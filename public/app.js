@@ -1,5 +1,5 @@
-import { categories, products, byId, featured } from './catalog.js?v=2';
-import { heroPhoto } from './photos.js';
+import { categories, products, byId, featured } from './catalog.js?v=3';
+import { normalizeSearch as normalize, searchSuggestions } from './search.js';
 import { rates } from './wealth.js';
 import { formatWon } from './prices.js';
 import { maximumQuantity, stockIssue, stockLeft } from './inventory.js';
@@ -11,11 +11,9 @@ const dialog = $('#dialog');
 const format = new Intl.NumberFormat('ko-KR');
 const won = value => formatWon(value,state.priceMode);
 const escape = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
-const normalize = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/[\s\p{P}]+/gu,'');
-const forbes = 'https://www.forbes.com/real-time-billionaires/';
 const routeUrl = (params={}) => '#/?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v)).toString();
 const categoriesByKey = new Map(categories.map(item=>[item[0],item]));
-const availability = {idle:'결제 알림에 표시할 은행을 찾으려면 지역을 선택하세요.', loading:'주변 은행을 조회하는 중…', unavailable:'주변 은행을 확인하지 못했습니다. 다시 시도하거나 다른 지역을 선택하세요.', missing:'선택 위치 근처에서 등록된 은행을 찾지 못했습니다.', blocked:'기기 위치를 확인하지 못했습니다. 아래 목록에서 지역을 선택하세요.'};
+const availability = {idle:'', loading:'주변 은행을 조회하는 중…', unavailable:'주변 은행을 확인하지 못했습니다. 다시 시도하거나 다른 지역을 선택하세요.', missing:'선택 위치 근처에서 등록된 은행을 찾지 못했습니다.', blocked:'기기 위치를 확인하지 못했습니다. 아래 목록에서 지역을 선택하세요.'};
 const regions = [
   ['서울 중구',37.5663,126.9779],['서울 강남',37.4979,127.0276],['서울 여의도',37.5217,126.9242],
   ['부산 서면',35.1579,129.0592],['인천 남동',37.4563,126.7052],['대구 동성로',35.8697,128.5955],
@@ -38,7 +36,6 @@ const symbols = {
   wallet:'<path d="M3 7h17v13H3zM3 7l12-4 2 4m3 5h-5v4h5"/>',
   spend:'<path d="M4 19h16M5 15l5-5 4 3 5-7m-5 0h5v5"/>',
   pin:'<path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0z"/><circle cx="12" cy="10" r="2"/>',
-  lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3"/>',
   check:'<path d="m5 12 4 4L19 6"/>',
 };
 const icon = name => `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${symbols[name]??''}</svg>`;
@@ -91,36 +88,28 @@ function updateCount() {
   }
 }
 
-function wealthStatus() {
-  const {wealthSource,asOf,checkedAt}=state.wealth;
-  if(wealthSource==='forbes') return `Forbes 연동 · ${dateStr(asOf) || dateStr(checkedAt) || '최근 확인'}`;
-  if(wealthSource==='stale') return `Forbes 마지막 수신값 · ${dateStr(asOf||checkedAt)}`;
-  return `Forbes 기준값 · ${dateStr(asOf)}`;
-}
+const usdDisplay = () => `US$${Number(BigInt(state.wealth.usd)/1000000n)/1000}B`;
+const rateDisplay = () => {
+  const {fxSource,krwPerUsd}=state.wealth;
+  const label=fxSource==='reference'?'예시 환율':fxSource==='stale'?'마지막 환율':'환율';
+  return `${label} ₩${format.format(krwPerUsd)}`;
+};
+const spentPercent = () => Math.min(100,Number(purchased()*10000n/budget())/100);
 
 function financeBand() {
-  const {wealthSource,fxSource,krwPerUsd}=state.wealth;
-  const used=purchased();
-  const pct=Number(used*10000n/budget())/100;
+  const pct=spentPercent();
   return `<section class="finances" aria-label="재산 및 잔액"><div class="finance-major">
-      <div class="balance-label"><span class="online ${wealthSource==='forbes'?'live':''}"></span> 남은 가상 잔액</div>
-      <strong class="balance">${won(balance())}</strong>
-      <div class="finance-tools"><a class="data-link" href="${forbes}" target="_blank" rel="noopener">${wealthStatus()} ↗</a>
-      <label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label></div></div>
-    <div class="finance-item"><span class="fin-icon">${icon('wallet')}</span><div><small>포브스 추정 재산</small><strong>US$${Number(BigInt(state.wealth.usd)/1000000n)/1000}B</strong><span class="fx" title="USD 1 기준 원화 환산">${fxSource==='reference'?'예시 환율':fxSource==='stale'?'마지막 환율':'기준 환율'} ₩${format.format(krwPerUsd)}</span></div></div>
-    <div class="finance-item"><span class="fin-icon">${icon('spend')}</span><div><small>지금까지 사용</small><strong>${won(used)}</strong><div class="progress" role="progressbar" aria-label="재산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100,pct)}"><span style="width:${Math.min(100,pct)}%"></span></div></div></div></section>`;
+      <div class="balance-label">남은 잔액</div><strong class="balance" data-balance>${won(balance())}</strong>
+      <label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label></div>
+    <div class="finance-item"><span class="fin-icon">${icon('wallet')}</span><div><small>포브스 추정 재산</small><strong data-usd>${usdDisplay()}</strong><span class="fx" data-fx>${rateDisplay()}</span></div></div>
+    <div class="finance-item"><span class="fin-icon">${icon('spend')}</span><div><small>지금까지 사용</small><strong>${won(purchased())}</strong><div class="progress" role="progressbar" aria-label="재산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div></div></div></section>`;
 }
 
 function image(product) {
   const photo=product.photo;
-  if(!photo) return `<div class="product-image no-photo"><span>등록된 사진 없음</span></div>`;
-  if(photo.sheet!==undefined) return `<div class="product-image photo-sheet" role="img" aria-label="${escape(photo.title)}" style="--sheet:url('/images/photos-${photo.sheet}.webp');--tile-x:${photo.x}%;--tile-y:${photo.y}%"></div>`;
-  return `<div class="product-image" data-photo><img loading="lazy" alt="${escape(photo.title)}" width="480" height="360" src="${escape(photo.src)}"><span class="photo-error" hidden>사진을 불러오지 못했습니다.</span></div>`;
-}
-
-function photoCredit({photo}) {
-  if(!photo) return '';
-  return `<p class="caption">${photo.match==='reference'?'참고 사진 · ':''}<a href="${escape(photo.href)}" target="_blank" rel="noopener">사진 출처 ↗</a>${photo.artist?' · '+escape(photo.artist):''}${photo.license?` · <a href="${escape(photo.licenseUrl)}" target="_blank" rel="noopener">${escape(photo.license)}</a>`:''}${photo.sheet!==undefined?' · 크롭':''}</p>`;
+  if(!photo) return '<div class="product-image no-photo"><span>등록된 사진 없음</span></div>';
+  if(photo.sheet!==undefined) return `<div class="product-image photo-sheet" aria-hidden="true" style="--sheet:url('/images/photos-${photo.sheet}.webp');--tile-x:${photo.x}%;--tile-y:${photo.y}%"></div>`;
+  return `<div class="product-image" data-photo><img loading="lazy" alt="" width="480" height="360" src="${escape(photo.src)}"><span class="photo-error" hidden>사진을 불러오지 못했습니다.</span></div>`;
 }
 
 function card(product) {
@@ -137,17 +126,18 @@ function collection(params) {
   const category=categoriesByKey.has(params.get('category'))?params.get('category'):'';
   const sort=params.get('sort')??'';
   const home=!params.has('all')&&!category&&!query;
-  const matches=products.filter(item=>(!category||item.category===category)&&(!query||normalize(`${item.name} ${item.label} ${item.desc} ${item.spec}`).includes(normalize(query))));
+  const terms=query.split(/\s+/).map(normalize).filter(Boolean);
+  const matches=products.filter(item=>(!category||item.category===category)&&terms.every(term=>normalize(`${item.name} ${item.label} ${item.desc} ${item.spec}`).includes(term)));
   if(sort==='asc'||sort==='desc') matches.sort((a,b)=>(a.price===b.price?0:a.price>b.price?1:-1)*(sort==='asc'?1:-1));
   else matches.sort((a,b)=>(featured.includes(a.id)?featured.indexOf(a.id):999)-(featured.includes(b.id)?featured.indexOf(b.id):999));
-  $('#search').value=query;
-  return `${home?`<section class="hero"><div class="hero-text"><p class="hero-kicker"><span></span> 일론 머스크 재산 쓰기</p><h1>이 돈을<br>어디에 쓸까요?</h1><p class="hero-desc">전기차부터 무인도까지.<br class="mobile-br"> 머스크의 재산으로 쇼핑해 보세요.</p><a class="button orange" href="#/?all=1">쇼핑 시작 ${icon('arrow')}</a></div>${heroPhoto.href?`<a class="hero-credit" href="${escape(heroPhoto.href)}" target="_blank" rel="noopener" title="${escape(heroPhoto.artist??'')} · ${escape(heroPhoto.license??'')}">로드스터 사진 출처 ↗</a>`:''}</section>`:''}
+  collectionItems=matches;
+  return `${home?`<section class="hero"><div class="hero-text"><p class="hero-kicker">일론 머스크 재산 쓰기</p><h1>이 돈을<br>어디에 쓸까요?</h1><a class="button orange" href="#/?all=1">쇼핑 시작 ${icon('arrow')}</a></div></section>`:''}
     ${financeBand()}
     ${categoryNav(category)}
     <section class="market" id="market" aria-label="상품 목록">
       <div class="section-head"><div><h${home?'2':'1'}>${query?`‘${escape(query)}’ 검색 결과`:category?categoriesByKey.get(category)[1]:home?'추천 상품':'전체 상품'}</h${home?'2':'1'}><p>상품 ${matches.length}개</p></div>
         <label class="sort"><span class="sr">정렬</span><select id="sort"><option value="">추천순</option><option value="asc" ${sort==='asc'?'selected':''}>낮은 가격순</option><option value="desc" ${sort==='desc'?'selected':''}>높은 가격순</option></select></label></div>
-      ${matches.length?`<div class="product-grid">${matches.slice(0,state.limit).map(card).join('')}</div>`:'<p class="empty">검색 조건에 맞는 상품이 없습니다. 다른 검색어로 검색해 보세요.</p>'}
+      ${matches.length?`<div class="product-grid">${matches.slice(0,state.limit).map(card).join('')}</div>`:'<p class="empty">검색 결과가 없습니다.</p>'}
       ${matches.length>state.limit?'<button class="button outline more" data-more>상품 더 보기</button>':''}
     </section>`;
 }
@@ -161,12 +151,12 @@ function detail(product) {
   const others=products.filter(item=>item.id!==product.id&&item.category===product.category).slice(0,4);
   const left=available(product);
   const maximum=affordable(product);
-  const stockDetails=product.id==='impact-16'?'가상 잔액만큼 선택':`최대 ${format.format(product.stock.limit)}개 · 남은 ${format.format(left)}개`;
+  const stockDetails=product.id==='impact-16'?'잔액만큼 선택':`최대 ${format.format(product.stock.limit)}개 · 남은 ${format.format(left)}개`;
   return `${financeBand()}<nav class="crumb"><a href="#/">홈</a><span>›</span><a href="${routeUrl({category:product.category})}">${product.label}</a><span>›</span><span>${product.name}</span></nav>
     <div class="detail">
-      <div>${image(product)}${photoCredit(product)}</div>
-      <div class="detail-copy"><span class="overline">${product.label}</span><h1>${product.name}</h1><strong class="detail-price">${won(product.price)}</strong><p>${product.desc}</p>
-      <dl><dt>상품 구성</dt><dd>${product.spec}</dd><dt>구매 한도</dt><dd>${stockDetails}<br><span class="stock-note">${product.stock.basis}</span>${product.stock.source?` · <a href="${escape(product.stock.source)}" target="_blank" rel="noopener">자료 ↗</a>`:''}</dd><dt>구매 유형</dt><dd>가상 결제</dd></dl>
+      <div>${image(product)}</div>
+      <div class="detail-copy"><span class="overline">${product.label}</span><h1>${product.name}</h1><strong class="detail-price">${won(product.price)}</strong>${product.desc?`<p>${product.desc}</p>`:''}
+      <dl>${product.spec?`<dt>상품 구성</dt><dd>${product.spec}</dd>`:''}<dt>구매 한도</dt><dd>${stockDetails}${product.stock.basis?`<br><span class="stock-note">${product.stock.basis}</span>`:''}${product.stock.basis&&product.stock.source?` · <a href="${escape(product.stock.source)}" target="_blank" rel="noopener">자료 ↗</a>`:''}</dd></dl>
       <div class="detail-controls">${selectQuantity(left?1n:0n,maximum,left)}<b id="line-total">${won(left?product.price:0n)}</b></div>
       <div class="cta"><button class="button outline" type="button" data-detail-add="${product.id}" ${left?'':'disabled'}>${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}" ${maximum?'':'disabled'}>${left?'바로 구매':'구매 한도 도달'} ${icon('arrow')}</button></div></div>
     </div><section class="market related"><div class="section-head"><h2>함께 둘러보기</h2></div><div class="product-grid">${others.map(card).join('')}</div></section>`;
@@ -184,8 +174,8 @@ function cart() {
   const unavailable=stockIssue(lines,state.kit.orders);
   return `${financeBand()}<div class="section-head page-title"><h1>장바구니</h1><span>${lines.length}종</span></div>
     ${lines.length?`<div class="order-layout"><ul class="lines">${linesMarkup(lines,true)}</ul><section class="summary"><h2>주문 예상 금액</h2>
-      <p><span>상품 합계</span><strong>${won(amount)}</strong></p><p><span>배송비</span><strong>0원</strong></p><p class="grand"><span>가상 결제 금액</span><strong>${won(amount)}</strong></p>
-      ${unavailable?`<p class="error">${unavailable.name} 상품이 구매 한도를 초과했습니다.</p>`:amount>balance()?'<p class="error">잔액이 부족합니다. 장바구니 수량을 줄여주세요.</p>':'<a class="button orange" href="#/checkout">가상 결제하기</a>'}
+      <p><span>상품 합계</span><strong>${won(amount)}</strong></p><p class="grand"><span>결제 금액</span><strong>${won(amount)}</strong></p>
+      ${unavailable?`<p class="error">${unavailable.name} 상품이 구매 한도를 초과했습니다.</p>`:`<p class="error" data-cart-warning ${amount<=balance()?'hidden':''}>잔액이 부족합니다.</p><a class="button orange" data-cart-checkout href="#/checkout" ${amount>balance()?'hidden':''}>결제하기</a>`}
       <a class="continue" href="#/?all=1">상품 더 둘러보기</a></section></div>`:'<div class="empty"><span>장바구니에 담긴 상품이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
 }
 
@@ -200,30 +190,34 @@ function checkout(params) {
   const lines=checkoutLines(params);
   if(!lines.length) return cart();
   const amount=total(lines);
-  return `${financeBand()}<div class="section-head page-title"><h1>가상 결제</h1></div><div class="order-layout">
+  return `${financeBand()}<div class="section-head page-title"><h1>결제</h1></div><div class="order-layout">
     <div><ul class="lines">${linesMarkup(lines,false)}</ul><section class="bank-panel">
-      <h2>${icon('pin')} 지역 은행 안내</h2><p>선택한 지역의 중심점이나 내 위치를 기준으로 가까운 은행을 찾습니다.</p>
+      <h2>${icon('pin')} 지역 은행 안내</h2>
       <div class="bank-input"><label class="sr" for="region">지역 선택</label><select id="region"><option value="">지역 선택</option>${regions.map(([name],i)=>`<option value="${i}" ${state.region===String(i)?'selected':''}>${name}</option>`).join('')}</select><button class="button outline" data-locate>${icon('pin')} 내 위치 사용</button></div>
-      <p id="bank-status" class="bank-status" aria-live="polite"></p><small>기기 위치는 은행 조회에만 사용됩니다. © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></small>
+      <p id="bank-status" class="bank-status" aria-live="polite"></p><small>지도 데이터 © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a></small>
     </section></div>
-    <section class="summary"><h2>결제 금액</h2><p class="grand"><span>가상 결제</span><strong>${won(amount)}</strong></p><p><span>결제 후 잔액</span><strong>${won(balance()-amount)}</strong></p>
-      <div class="checkout-note">${icon('lock')} 가상 잔액에서만 차감됩니다.</div>
+    <section class="summary"><h2>결제 금액</h2><p class="grand"><span>결제</span><strong>${won(amount)}</strong></p><p><span>결제 후 잔액</span><strong data-checkout-balance>${won(balance()-amount)}</strong></p>
+      <small class="checkout-note">실제 결제 없음</small>
       <div class="device-notify" id="device-notify">${notificationPanel()}</div>
-      <button class="button orange" data-pay ${amount>balance()?'disabled':''}>${amount>balance()?'잔액 부족':'가상 결제 확정'}</button><a class="continue" href="#/cart">장바구니 가기</a></section></div>`;
+      <button class="button orange" data-pay ${amount>balance()?'disabled':''}>${amount>balance()?'잔액 부족':'결제 확정'}</button><a class="continue" href="#/cart">장바구니 가기</a></section></div>`;
 }
 
 function orders() {
   return `${financeBand()}<div class="section-head page-title"><h1>주문내역</h1>${state.kit.orders.length?'<button class="button outline" data-reset>게임 초기화</button>':''}</div>
-    ${state.kit.orders.length?`<div class="orders">${state.kit.orders.map(order=>`<article><div class="order-title"><div><strong>${dateStr(order.date)}</strong><small>가상 결제 완료${order.bank?' · '+escape(order.bank.name):''}</small></div><strong>${won(BigInt(order.total))}</strong></div><ul class="lines">${linesMarkup(order.items.flatMap(([id,qty])=>byId.has(id)?[[byId.get(id),BigInt(qty)]]:[]),false)}</ul></article>`).join('')}</div>`:'<div class="empty"><span>가상 주문내역이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
+    ${state.kit.orders.length?`<div class="orders">${state.kit.orders.map(order=>`<article><div class="order-title"><div><strong>${dateStr(order.date)}</strong><small>결제 완료${order.bank?' · '+escape(order.bank.name):''}</small></div><strong>${won(BigInt(order.total))}</strong></div><ul class="lines">${linesMarkup(order.items.flatMap(([id,qty])=>byId.has(id)?[[byId.get(id),BigInt(qty)]]:[]),false)}</ul></article>`).join('')}</div>`:'<div class="empty"><span>주문내역이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
 }
 
 let route;
 let params;
+let collectionItems=[];
+let navigationTimer;
+let moreTimer;
 function render({jump=false,focus=false}={}) {
   const [path,query='']=location.hash.slice(1).split('?');
   params=new URLSearchParams(query);
   route=path??'/';
   const [page,id]=route.split('/').slice(1);
+  if(jump) searchInput.value=params.get('q')??'';
   main.innerHTML=page==='product'?detail(byId.get(id)):page==='cart'?cart():page==='checkout'?checkout(params):page==='orders'?orders():collection(params);
   updateCount();
   updateBank();
@@ -249,7 +243,7 @@ function updateBank() {
     const tooMany=stockIssue(lines,state.kit.orders);
     const canPay=total(lines)<=balance();
     button.disabled=!canPay||Boolean(tooMany)||state.bankState==='loading'||state.paying;
-    button.textContent=tooMany?'구매 한도 초과':canPay?'가상 결제 확정':'잔액 부족';
+    button.textContent=tooMany?'구매 한도 초과':canPay?'결제 확정':'잔액 부족';
   }
 }
 
@@ -315,28 +309,28 @@ function locate() {
 }
 
 function notificationPanel(status=notificationStatus()) {
-  if(status==='enabled') return '<span>기기 알림 켜짐</span><button type="button" class="button outline" data-test-alert>테스트 알림</button>';
-  if(status==='denied') return '<span>브라우저의 이 사이트 알림 권한을 허용하면 기기 알림을 받을 수 있습니다.</span>';
-  if(status==='unsupported') return '<span>이 브라우저에서는 기기 알림을 사용할 수 없습니다. iPhone은 홈 화면에 추가한 뒤 다시 열어주세요.</span>';
-  return `<span>${status==='error'?'기기 알림을 준비하지 못했습니다. 다시 시도해주세요.':'결제 완료 메시지를 기기 알림창에서도 받으세요.'}</span><button type="button" class="button outline" data-alert-permission>기기 알림 켜기</button>`;
+  if(status==='enabled') return '<span>기기 알림 켜짐</span>';
+  if(status==='denied') return '<span>기기 알림이 차단되어 있습니다.</span>';
+  if(status==='unsupported') return '';
+  return `<button type="button" class="button outline" data-alert-permission>${status==='error'?'알림 설정 다시 시도':'기기 알림 켜기'}</button>`;
 }
 
 async function sendReceipt(order) {
   const sent=await deliverNotification({
-    title:order.bank?`머스크 마켓 · ${order.bank.name}`:'머스크 마켓 · 가상 결제 완료',
-    body:`가상 결제 완료 · ${won(BigInt(order.total))} 사용`,
+    title:order.bank?`머스크 마켓 · ${order.bank.name}`:'머스크 마켓 · 결제 완료',
+    body:`결제 완료 · ${won(BigInt(order.total))} 사용`,
     tag:`musk-order-${order.id}`,
   });
   if(dialog.open && dialog.dataset.order===order.id) {
     const slot=$('#receipt-alert');
-    slot.textContent=sent?'기기 알림도 전송했습니다.':'기기 알림을 전송하지 못했습니다. 브라우저 알림 설정을 확인해주세요.';
+    slot.textContent=sent?'':'기기 알림을 보내지 못했습니다.';
   }
 }
 
 function receipt(order) {
-  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">가상 결제 완료</h2><p>가상 잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>
-  <div class="bank-note">${icon('pin')} <span>${order.bank?`가까운 은행 · <strong>${escape(order.bank.name)}</strong><br><small>선택 위치에서 약 ${format.format(order.bank.meters)}m</small>`:'지역 은행 정보 없음'}<br><small>머스크 마켓에서 생성한 가상 결제 알림입니다.</small></span></div>
-  <p id="receipt-alert" class="notify-status" role="status">${notificationStatus()==='enabled'?'기기 알림을 보내는 중…':'기기 알림은 결제 화면에서 설정할 수 있습니다.'}</p><form method="dialog"><button class="button orange">확인</button></form>`;
+  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">결제 완료</h2><p>잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>
+  <div class="bank-note">${icon('pin')} <span>${order.bank?`가까운 은행 · <strong>${escape(order.bank.name)}</strong><br><small>선택 위치에서 약 ${format.format(order.bank.meters)}m</small>`:'지역 은행 정보 없음'}</span></div>
+  <p id="receipt-alert" class="notify-status" role="status"></p><form method="dialog"><button class="button orange">확인</button></form>`;
   dialog.dataset.order=order.id;
   dialog.showModal();
   if(notificationStatus()==='enabled') void sendReceipt(order);
@@ -354,7 +348,7 @@ function commitPayment(checkoutParams,reviewed) {
   const amount=total(lines);
   const unavailable=stockIssue(lines,state.kit.orders);
   if(unavailable) { toast(`${unavailable.name} 상품이 구매 한도를 초과했습니다.`); updateBank(); return; }
-  if(!amount||amount>balance()) { toast('가상 잔액이 부족합니다.'); return; }
+  if(!amount||amount>balance()) { toast('잔액이 부족합니다.'); return; }
   const order={
     id:crypto.randomUUID(),date:new Date().toISOString(),total:String(amount),
     items:lines.map(([p,q])=>[p.id,String(q)]),bank:state.bank,
@@ -389,7 +383,7 @@ async function pay() {
 }
 
 function doReset() {
-  dialog.innerHTML='<h2 id="dialog-title">게임 초기화</h2><p>이 브라우저의 주문내역과 장바구니를 비우고 가상 예산으로 다시 시작합니다.</p><form method="dialog" class="cta"><button class="button outline">취소</button><button class="button orange" value="reset">초기화</button></form>';
+  dialog.innerHTML='<h2 id="dialog-title">게임 초기화</h2><p>주문내역과 장바구니를 비웁니다.</p><form method="dialog" class="cta"><button class="button outline">취소</button><button class="button orange" value="reset">초기화</button></form>';
   dialog.returnValue='';
   dialog.addEventListener('close',()=>{
     if(dialog.returnValue!=='reset') return;
@@ -401,11 +395,116 @@ function doReset() {
   dialog.showModal();
 }
 
-$('#search-form').addEventListener('submit',event=>{
-  event.preventDefault();
-  const next=routeUrl({q:$('#search').value.trim(),all:1});
-  if(location.hash===next) render({jump:true}); else location.hash=next;
+const searchForm=$('#search-form');
+const searchInput=$('#search');
+const suggestionsList=$('#search-suggestions');
+const searchBox=searchForm.parentElement;
+const popular=['테슬라 로드스터','백악관','RTX 5090','독도','오레오','슈퍼요트'];
+const searchTerms=[...new Set([...popular,...products.map(p=>p.name),...categories.map(([,label])=>label)])];
+let suggestions=[];
+let selectedSuggestion=-1;
+
+function dismissSuggestions() {
+  suggestionsList.hidden=true;
+  searchInput.setAttribute('aria-expanded','false');
+  searchInput.removeAttribute('aria-activedescendant');
+  selectedSuggestion=-1;
+}
+
+function showSuggestions() {
+  suggestions=searchSuggestions(searchInput.value,searchTerms,popular);
+  if(!suggestions.length) { dismissSuggestions(); return; }
+  selectedSuggestion=-1;
+  searchInput.removeAttribute('aria-activedescendant');
+  suggestionsList.innerHTML=suggestions.map((term,i)=>`<li id="search-option-${i}" role="option" aria-selected="false" data-suggestion="${i}">${icon('search')}<span>${escape(term)}</span></li>`).join('');
+  suggestionsList.hidden=false;
+  searchInput.setAttribute('aria-expanded','true');
+}
+
+function searchFor(term) {
+  dismissSuggestions();
+  const next=routeUrl({q:term.trim(),all:1});
+  if(location.hash===next) navigate();
+  else location.hash=next;
+}
+
+searchInput.addEventListener('focus',showSuggestions);
+searchInput.addEventListener('input',showSuggestions);
+searchInput.addEventListener('click',()=>{if(suggestionsList.hidden) showSuggestions();});
+searchInput.addEventListener('keydown',event=>{
+  if(event.isComposing || event.keyCode===229) return;
+  if(event.key==='Escape'&&!suggestionsList.hidden) {
+    event.preventDefault();
+    dismissSuggestions();
+  }
+  if(event.key==='ArrowDown'||event.key==='ArrowUp') {
+    if(suggestionsList.hidden) showSuggestions();
+    if(suggestionsList.hidden) return;
+    event.preventDefault();
+    const direction=event.key==='ArrowDown'?1:-1;
+    selectedSuggestion=selectedSuggestion===-1?(direction===1?0:suggestions.length-1):(selectedSuggestion+direction+suggestions.length)%suggestions.length;
+    for(const [index,option] of [...suggestionsList.children].entries()) option.setAttribute('aria-selected',String(index===selectedSuggestion));
+    searchInput.setAttribute('aria-activedescendant',`search-option-${selectedSuggestion}`);
+  }
+  if(event.key==='Enter'&&selectedSuggestion>=0&&!suggestionsList.hidden) {
+    event.preventDefault();
+    searchFor(suggestions[selectedSuggestion]);
+  }
 });
+searchBox.addEventListener('focusout',event=>{if(!searchBox.contains(event.relatedTarget)) dismissSuggestions();});
+suggestionsList.addEventListener('pointerdown',event=>event.preventDefault());
+suggestionsList.addEventListener('click',event=>{
+  const option=event.target.closest('[data-suggestion]');
+  if(option) searchFor(suggestions[Number(option.dataset.suggestion)]);
+});
+document.addEventListener('pointerdown',event=>{if(!searchBox.contains(event.target)) dismissSuggestions();});
+searchForm.addEventListener('submit',event=>{
+  event.preventDefault();
+  searchFor(searchInput.value);
+});
+
+const loadingDelay=125;
+function navigate() {
+  clearTimeout(navigationTimer);
+  clearTimeout(moreTimer);
+  dismissSuggestions();
+  state.limit=24;
+  const loader=$('#view-loading');
+  const hash=location.hash;
+  const [,query]=hash.split('?');
+  const message=hash.startsWith('#/product/')?'상품 불러오는 중…':new URLSearchParams(query).has('q')?'검색 중…':'';
+  const finish=()=>{
+    main.removeAttribute('aria-busy');
+    loader.hidden=true;
+    navigationTimer=null;
+    render({jump:true,focus:!dialog.open});
+  };
+  if(!message) { finish(); return; }
+  main.setAttribute('aria-busy','true');
+  loader.textContent=message;
+  loader.hidden=false;
+  navigationTimer=setTimeout(finish,loadingDelay);
+}
+
+function showMore(button,keyboard) {
+  const grid=$('.product-grid');
+  if(!grid||button.disabled) return;
+  const initial=state.limit;
+  button.disabled=true;
+  button.dataset.loading='';
+  button.textContent='상품 불러오는 중…';
+  grid.setAttribute('aria-busy','true');
+  moreTimer=setTimeout(()=>{
+    grid.removeAttribute('aria-busy');
+    if(!grid.isConnected) return;
+    state.limit+=24;
+    grid.insertAdjacentHTML('beforeend',collectionItems.slice(initial,state.limit).map(card).join(''));
+    const hasMore=state.limit<collectionItems.length;
+    if(!hasMore) button.remove();
+    else { button.disabled=false; delete button.dataset.loading; button.textContent='상품 더 보기'; }
+    if(keyboard) grid.children[initial]?.querySelector('a').focus({preventScroll:true});
+  },loadingDelay);
+}
 
 main.addEventListener('click',event=>{
   const button=event.target.closest('button');
@@ -418,15 +517,10 @@ main.addEventListener('click',event=>{
     if(qty<=0n) { toast('수량은 1개 이상이어야 합니다.'); return; }
     const product=byId.get(data.buy);
     if(qty>available(product)) { toast('이 상품의 구매 한도를 초과했습니다.'); return; }
-    if(product.price*qty>balance()) { toast('결제에 필요한 가상 잔액이 부족합니다.'); return; }
+    if(product.price*qty>balance()) { toast('결제에 필요한 잔액이 부족합니다.'); return; }
     location.hash=`/checkout?${new URLSearchParams({item:data.buy,qty:String(qty)})}`;
   }
-  if('more' in data) {
-    const prior=state.limit;
-    state.limit+=24;
-    render();
-    $('.product-grid').children[prior]?.querySelector('a').focus({preventScroll:true});
-  }
+  if('more' in data) showMore(button,event.detail===0);
   if(data.remove) {
     delete state.kit.cart[data.remove];
     saveKit();
@@ -449,7 +543,6 @@ main.addEventListener('click',event=>{
       if(destination) destination.innerHTML=notificationPanel(status);
     });
   }
-  if('testAlert' in data) void deliverNotification({title:'머스크 마켓 · 테스트 알림',body:'가상 결제 완료 알림을 이 기기에서 받을 수 있습니다.',tag:'musk-test'}).then(sent=>toast(sent?'기기 알림을 전송했습니다.':'기기 알림을 보내지 못했습니다.'));
   if('reset' in data) doReset();
 });
 
@@ -489,10 +582,7 @@ main.addEventListener('change',event=>{
   }
 });
 
-window.addEventListener('hashchange',()=>{
-  state.limit=24;
-  render({jump:true,focus:!dialog.open});
-});
+window.addEventListener('hashchange',navigate);
 window.addEventListener('storage',event=>{
   if(event.key==='musk-market:kit') {
     state.kit=saved('kit',{cart:{},orders:[]});
@@ -500,9 +590,46 @@ window.addEventListener('storage',event=>{
   }
 });
 
+function showCurrentWealth() {
+  const values={
+    '[data-balance]':won(balance()),
+    '[data-usd]':usdDisplay(),
+    '[data-fx]':rateDisplay(),
+  };
+  const remaining=$('[data-checkout-balance]');
+  if(remaining) values['[data-checkout-balance]']=won(balance()-total(checkoutLines(params)));
+  for(const [selector,value] of Object.entries(values)) {
+    const field=$(selector);
+    if(field&&field.textContent!==value) field.textContent=value;
+  }
+  const progress=$('.progress');
+  if(progress) {
+    const pct=spentPercent();
+    progress.setAttribute('aria-valuenow',String(pct));
+    progress.firstElementChild.style.width=`${pct}%`;
+  }
+  const max=$('[data-max]');
+  if(max) {
+    const next=affordable(byId.get(route.split('/')[2]));
+    max.dataset.max=String(next);
+    max.disabled=next===0n;
+    $('[data-buy]').disabled=next===0n;
+  }
+  const checkoutLink=$('[data-cart-checkout]');
+  if(checkoutLink) {
+    const tooExpensive=total(cartItems())>balance();
+    checkoutLink.hidden=tooExpensive;
+    $('[data-cart-warning]').hidden=!tooExpensive;
+  }
+  if(remaining) updateBank();
+}
+
+let wealthRequest=false;
 async function syncWealth() {
+  if(document.hidden||wealthRequest) return;
+  wealthRequest=true;
   try {
-    const res=await fetch('/api/wealth',{cache:'no-store'});
+    const res=await fetch('/api/wealth',{cache:'no-store',signal:AbortSignal.timeout(12000)});
     if(!res.ok) return;
     const data=await res.json();
     if(!validWealth(data)) return;
@@ -512,22 +639,23 @@ async function syncWealth() {
     if(data.fxSource==='reference' && state.wealth.fxSource!=='reference') Object.assign(data,{
       fxSource:'stale',krwPerUsd:state.wealth.krwPerUsd,fxDate:state.wealth.fxDate,
     });
-    state.wealth=data;
-    save('wealth',data);
-    $('.finances')?.insertAdjacentHTML('afterend',financeBand());
-    const bands=main.querySelectorAll('.finances');
-    if(bands.length>1) bands[0].remove();
-    const max=$('[data-max]');
-    if(max) {
-      const next=affordable(byId.get(route.split('/')[2]));
-      max.dataset.max=String(next);
-      max.disabled=next===0n;
-      $('[data-buy]').disabled=next===0n;
+    if(data.usd!==state.wealth.usd||data.krwPerUsd!==state.wealth.krwPerUsd||data.fxSource!==state.wealth.fxSource) {
+      state.wealth=data;
+      showCurrentWealth();
+      save('wealth',data);
+    } else {
+      state.wealth=data;
     }
-    if(route==='/cart'||route==='/checkout') render();
-  } catch { /* Keep the last valid wealth and clearly labeled reference values. */ }
+  } catch {
+    // Estimates stay visible while the upstream service is unreachable.
+  } finally {
+    wealthRequest=false;
+  }
 }
-render();
+
+render({jump:true});
 prepareNotifications();
-syncWealth();
-setInterval(syncWealth,5*60*1000);
+void syncWealth();
+setInterval(syncWealth,15000);
+document.addEventListener('visibilitychange',syncWealth);
+window.addEventListener('online',syncWealth);

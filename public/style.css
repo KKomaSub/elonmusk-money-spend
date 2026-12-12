@@ -13,7 +13,6 @@ dialog{width:min(420px,calc(100% - 32px));border:0;border-radius:var(--radius);b
 @media(max-width:970px){.wrap{width:calc(100% - 44px)}.bar{gap:23px;grid-template-columns:160px minmax(0,1fr) auto}.account{gap:12px}.toplinks{gap:19px}.finance-major{padding-left:16px}.finance-item{padding-inline:12px;gap:7px}.fin-icon{width:33px;height:33px}.hero{min-height:300px}.product-grid{gap:12px}}
 @media(max-width:650px){:root{--radius:13px}.wrap{width:calc(100% - 26px)}body{padding-bottom:calc(58px + env(safe-area-inset-bottom))}.site-header .bar{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:13px 0}.brand{font-size:21px}.brand .mark{width:33px;height:33px;font-size:22px}.brand small{display:none}.account,.navline{display:none}.search{height:38px}.search input{font-size:13px}.hero{min-height:258px;margin-top:12px;border-radius:13px;background-position:61% center}.hero::before{background:linear-gradient(90deg,#14131af0 0%,#15141ad0 30%,#15141a54 67%,#15141a0a)}.hero-text{padding:19px 16px}.hero-kicker{font-size:11px;margin-bottom:11px}.hero h1{font-size:clamp(36px,10vw,53px)}.hero-desc{margin-top:11px;font-size:12px;line-height:1.38}.hero .button{margin-top:14px;min-height:37px;padding:6px 10px;font-size:12px}.mobile-br{display:initial}.finances{grid-template-columns:1fr 1fr;margin-top:12px}.finance-major{grid-column:span 2;border-bottom:1px solid var(--line);padding:13px 12px}.finance-item{padding:9px;align-items:flex-start}.finance-item:nth-child(2){border-left:0}.balance{font-size:clamp(21px,6.3vw,36px);margin:4px 0}.fin-icon{width:27px;height:27px;border-radius:6px}.fin-icon .icon{width:15px;height:15px}.category-list{margin:13px 0 18px;margin-right:-13px;gap:6px;padding-right:13px}.category-list a{min-height:34px;padding:5px 9px}.market{padding-bottom:14px}.product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.product{border-radius:10px}.product-copy{padding:9px 34px 10px 8px}.product-copy h3{font-size:13px}.product-copy strong{font-size:13px}.quick{width:26px;height:26px;right:5px;bottom:7px;border-radius:7px}.quick .icon{width:14px;height:14px}.section-head{margin-bottom:12px}.section-head select{min-height:34px;font-size:12px}.detail{grid-template-columns:1fr;padding:12px;gap:10px}.detail .product-image{aspect-ratio:1.4}.detail-copy h1{font-size:30px}.order-layout{grid-template-columns:1fr;gap:10px}.line{grid-template-columns:50px minmax(0,1fr) minmax(72px,auto);gap:7px;padding:9px;font-size:12px}.page-title{margin-top:22px}.bank-panel,.summary{padding:12px}.footer-inner{display:grid;gap:6px;padding:16px 0}.footer a{margin-left:0}.mobile-nav{position:fixed;bottom:0;left:0;right:0;z-index:4;min-height:58px;display:grid;grid-template-columns:repeat(4,1fr);padding:3px 0 calc(3px + env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--line)}.mobile-nav a{position:relative;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:3px;font-size:10px;font-weight:700;color:#4a474e}.mobile-nav [aria-current]{color:#a03417}.mobile-nav .icon{width:20px;height:20px}.mobile-nav .count{position:absolute;top:2px;left:calc(50% + 7px);transform:scale(.82);transform-origin:0 0}.toast{bottom:72px;right:12px;max-width:calc(100% - 24px)}}
 
-.finance-tools{display:flex;align-items:center;justify-content:space-between;gap:5px 12px;flex-wrap:wrap}
 .price-setting{display:inline-flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap;font-size:11px}
 .price-setting select{border:1px solid #d8d3cb;border-radius:6px;background:#fff;color:var(--ink);padding:2px 5px;font-weight:700;font-size:11px}
 .product-image{aspect-ratio:4/3}
@@ -34,5 +33,19 @@ dialog{width:min(420px,calc(100% - 32px));border:0;border-radius:var(--radius);b
   @keyframes appear{from{opacity:.88}to{opacity:1}}
 }
 .hero{background-image:url("/images/hero-roadster.webp")}
-.hero-credit{position:absolute;right:10px;bottom:9px;border-radius:5px;background:#222025d9;padding:3px 7px;color:#fff;font-size:10px}
-.hero-credit:hover{text-decoration:underline}
+.search-box{position:relative;width:100%;max-width:640px;min-width:0;z-index:5}
+.search-box .search{margin:0}
+#search-suggestions{position:absolute;left:0;right:0;top:calc(100% + 5px);margin:0;padding:5px;list-style:none;border:1px solid var(--line);border-radius:11px;background:var(--paper);color:var(--ink);box-shadow:0 9px 22px #241b2530}
+#search-suggestions li{display:flex;align-items:center;gap:9px;padding:9px;border-radius:6px;cursor:pointer;line-height:1.35}
+#search-suggestions li:is(:hover,[aria-selected="true"]){background:#fff0e9;color:#842d16}
+#search-suggestions .icon{width:15px;height:15px;flex:none;color:#966354}
+.price-setting{align-self:flex-start;margin-top:6px}
+.view-loading{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:9;white-space:nowrap;padding:8px 14px;border-radius:999px;background:var(--dark);color:white;box-shadow:0 4px 16px #2224;font-size:13px}
+.view-loading:not([hidden]),button[data-loading]{display:flex;align-items:center;justify-content:center;gap:8px}
+.view-loading::before,button[data-loading]::before{content:"";width:13px;height:13px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;flex:none}
+.device-notify:empty,.notify-status:empty,.bank-status:empty{display:none}
+@media(prefers-reduced-motion:no-preference){
+  .view-loading::before,button[data-loading]::before{animation:loading-ring .7s linear infinite}
+  @keyframes loading-ring{to{transform:rotate(360deg)}}
+}
+

@@ -9,25 +9,25 @@
   <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/images/musk-192.png">
-  <link rel="stylesheet" href="/style.css?v=2">
-  <script type="module" src="/app.js?v=2"></script>
+  <link rel="stylesheet" href="/style.css?v=3">
+  <script type="module" src="/app.js?v=3"></script>
 </head>
 <body>
   <a href="#main" class="skip">본문 바로 가기</a>
   <header class="site-header">
     <div class="bar wrap">
       <a href="#/" class="brand" aria-label="머스크 마켓 홈"><span class="mark" aria-hidden="true">M</span><span>MUSK<span class="brand-dot">.</span>MARKET<small>머스크 마켓</small></span></a>
-      <form id="search-form" class="search" role="search"><label class="sr" for="search">상품 검색</label><input id="search" type="search" maxlength="100" placeholder="전기차, 슈퍼요트, 무인도 검색" autocomplete="off"><button aria-label="검색" title="상품 검색" data-icon="search"></button></form>
+      <div class="search-box"><form id="search-form" class="search" role="search"><label class="sr" for="search">상품 검색</label><input id="search" type="search" maxlength="100" placeholder="상품을 검색하세요" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-suggestions"><button aria-label="검색" title="상품 검색" data-icon="search"></button></form><ul id="search-suggestions" role="listbox" aria-label="추천 검색어" hidden></ul></div>
       <nav class="account" aria-label="주문 메뉴"><a href="#/orders" data-icon="receipt">주문내역</a><a href="#/cart" data-icon="cart">장바구니 <span class="count" data-count>0</span></a></nav>
     </div>
     <div class="navline"><nav class="wrap toplinks" aria-label="상품 메뉴">
       <a href="#/?all=1" class="nav-main" data-icon="grid">전체 카테고리</a>
       <a href="#/?category=tech">디지털·가전</a><a href="#/?category=car">자동차</a><a href="#/?category=real">부동산</a><a href="#/?category=flight">항공·우주</a><a href="#/?category=country">국가</a><a href="#/?category=region">섬·휴양지</a><a href="#/?category=business">기업·인수</a>
-      <span class="sim-tag"><i></i> 가상 쇼핑</span>
     </nav></div>
   </header>
+  <div id="view-loading" class="view-loading" role="status" hidden></div>
   <main class="wrap" id="main" tabindex="-1"><div class="catalog-loading" role="status">상품을 불러오는 중…</div></main>
-  <footer class="footer"><div class="wrap footer-inner"><strong>MUSK<span>.</span>MARKET</strong><p>일론 머스크의 추정 재산으로 즐기는 가상 쇼핑 시뮬레이터입니다. 상품과 가격은 게임에 사용됩니다.</p><a href="https://www.forbes.com/real-time-billionaires/" target="_blank" rel="noopener">Forbes 재산 데이터 ↗</a></div></footer>
+  <footer class="footer"><div class="wrap footer-inner"><strong>MUSK<span>.</span>MARKET</strong><p>쇼핑 시뮬레이션입니다. 실제 결제는 발생하지 않습니다.</p></div></footer>
   <nav class="mobile-nav" aria-label="모바일 메뉴"><a href="#/" data-icon="home">홈</a><a href="#/?all=1" data-icon="grid">카테고리</a><a href="#/orders" data-icon="receipt">주문내역</a><a href="#/cart" data-icon="cart">장바구니 <span class="count" data-count>0</span></a></nav>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
   <div id="toast" role="status" class="toast" hidden></div>

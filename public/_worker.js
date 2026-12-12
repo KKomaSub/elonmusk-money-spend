@@ -41,14 +41,23 @@ async function fx() {
   return {krwPerUsd:data.rate,fxDate:data.date??null,fxSource:'frankfurter'};
 }
 
+async function cachedFx(cache,request,ctx) {
+  const key=new Request(new URL('/api/wealth?fx=1',request.url));
+  const current=await cache.match(key);
+  if(current) return current.json();
+  const quote=await fx();
+  ctx.waitUntil(cache.put(key,Response.json(quote,{headers:{'Cache-Control':'public, max-age=900'}})));
+  return quote;
+}
+
 const json = (body,status=200) => Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
 async function wealth(request, ctx) {
   const cache = caches.default;
-  const key = new Request(new URL('/api/wealth',request.url));
+  const key = new Request(new URL('/api/wealth?version=3',request.url));
   const backup = new Request(new URL('/api/wealth?last=1',request.url));
   const current = await cache.match(key);
   if (current) return json(await current.json());
-  const [a,b,last] = await Promise.allSettled([forbes(),fx(),cache.match(backup).then(hit=>hit?.json())]);
+  const [a,b,last] = await Promise.allSettled([forbes(),cachedFx(cache,request,ctx),cache.match(backup).then(hit=>hit?.json())]);
   const previous = last.value;
   const data = {
     ...(a.value ?? {
@@ -62,7 +71,7 @@ async function wealth(request, ctx) {
     ...(a.value?{checkedAt:new Date().toISOString()}:{}),
   };
   const cacheData = ttl=>Response.json(data,{headers:{'Cache-Control':`public, max-age=${ttl}`}});
-  ctx.waitUntil(cache.put(key,cacheData(a.value?300:60)));
+  ctx.waitUntil(cache.put(key,cacheData(a.value?30:60)));
   if (a.value || b.value) ctx.waitUntil(cache.put(backup,cacheData(86400*7)));
   return json(data);
 }
