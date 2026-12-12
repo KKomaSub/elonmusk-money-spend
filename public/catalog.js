@@ -1,7 +1,10 @@
+import { additions, newCategories, stockFor } from './catalog-extra.js';
+import { photos } from './photos.js';
+
 export const categories = [
   ['tech','디지털·가전','⌘'], ['car','자동차','🚘'], ['real','부동산','⌂'], ['yacht','요트·선박','⚓'],
   ['flight','항공·우주','✈'], ['style','패션·명품','◇'], ['home','가구·리빙','▤'], ['food','식품·외식','☕'],
-  ['travel','여행·체험','◎'], ['sport','스포츠·취미','⚽'], ['business','기업·인프라','▥'], ['impact','기부·공익','♡'],
+  ['travel','여행·체험','◎'], ['sport','스포츠·취미','⚽'], ['business','기업·인프라','▥'], ['impact','기부·공익','♡'], ...newCategories,
 ];
 
 const listings = {
@@ -59,8 +62,6 @@ const listings = {
   ],
 };
 
-const imageLabels = ['전기 픽업','현대식 주택','모터 요트','무선 헤드폰','노트북','손목시계','에스프레소 머신','슈퍼카','전용기','가죽 토트백','모듈러 소파','시네마 카메라','로켓','식재료 세트','산장 풍경','굴삭기'];
-const categoryImage = {tech:4,car:7,real:1,yacht:2,flight:8,style:9,home:10,food:13,travel:14,business:15};
 const descriptions = {
   tech:'규격과 용도에 맞춰 선택할 수 있는 전자제품입니다.',
   car:'차량 한 대 기준의 가상 구입가입니다.',
@@ -76,9 +77,9 @@ const descriptions = {
   impact:'사업 한 건에 배정하는 가상 지원금입니다.',
 };
 
-export const products = categories.flatMap(([category,label,icon]) => listings[category].map(([name,price,photo,desc,spec],index) => {
-  const image = photo ?? categoryImage[category];
-  return {id:`${category}-${index+1}`,category,label,icon,name,price:BigInt(price),photo:image,representative:photo===undefined,alt:imageLabels[image],desc:desc??descriptions[category],spec:spec??name};
+export const products = categories.flatMap(([category,label,icon]) => [...(listings[category]??[]),...(additions[category]??[])].map(([name,price,,desc,spec,metadata],index) => {
+  const id=`${category}-${index+1}`;
+  return {id,category,label,icon,name,price:BigInt(price),photo:photos[id]??null,desc:desc??descriptions[category],spec:spec??name,stock:stockFor(id,category,metadata)};
 }));
 export const byId = new Map(products.map(p=>[p.id,p]));
-export const featured = ['car-1','real-1','yacht-1','tech-1','tech-2','style-1','home-1','car-2','flight-1','style-2','home-2','tech-3','flight-2','food-1','travel-1','business-1'];
+export const featured = ['car-16','real-16','flight-16','tech-22','region-1','region-2','region-3','country-1','food-16','food-17','business-16','business-18','tech-19','real-1','yacht-1','home-1','tech-1','flight-1','country-2','travel-1','business-20','country-4','style-1','car-17'];

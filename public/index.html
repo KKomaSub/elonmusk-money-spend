@@ -7,8 +7,10 @@
   <meta name="description" content="포브스 추정 재산으로 쇼핑하는 일론 머스크 재산 쓰기 시뮬레이터">
   <title>머스크 마켓 | 일론 머스크 재산 쓰기</title>
   <link rel="icon" href="/images/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/images/musk-192.png">
+  <link rel="stylesheet" href="/style.css?v=2">
+  <script type="module" src="/app.js?v=2"></script>
 </head>
 <body>
   <a href="#main" class="skip">본문 바로 가기</a>
@@ -20,11 +22,11 @@
     </div>
     <div class="navline"><nav class="wrap toplinks" aria-label="상품 메뉴">
       <a href="#/?all=1" class="nav-main" data-icon="grid">전체 카테고리</a>
-      <a href="#/?category=tech">디지털·가전</a><a href="#/?category=car">자동차</a><a href="#/?category=real">부동산</a><a href="#/?category=flight">항공·우주</a><a href="#/?category=yacht">요트·선박</a><a href="#/?category=impact">기부·공익</a>
+      <a href="#/?category=tech">디지털·가전</a><a href="#/?category=car">자동차</a><a href="#/?category=real">부동산</a><a href="#/?category=flight">항공·우주</a><a href="#/?category=country">국가</a><a href="#/?category=region">섬·휴양지</a><a href="#/?category=business">기업·인수</a>
       <span class="sim-tag"><i></i> 가상 쇼핑</span>
     </nav></div>
   </header>
-  <main class="wrap" id="main" tabindex="-1"></main>
+  <main class="wrap" id="main" tabindex="-1"><div class="catalog-loading" role="status">상품을 불러오는 중…</div></main>
   <footer class="footer"><div class="wrap footer-inner"><strong>MUSK<span>.</span>MARKET</strong><p>일론 머스크의 추정 재산으로 즐기는 가상 쇼핑 시뮬레이터입니다. 상품과 가격은 게임에 사용됩니다.</p><a href="https://www.forbes.com/real-time-billionaires/" target="_blank" rel="noopener">Forbes 재산 데이터 ↗</a></div></footer>
   <nav class="mobile-nav" aria-label="모바일 메뉴"><a href="#/" data-icon="home">홈</a><a href="#/?all=1" data-icon="grid">카테고리</a><a href="#/orders" data-icon="receipt">주문내역</a><a href="#/cart" data-icon="cart">장바구니 <span class="count" data-count>0</span></a></nav>
   <dialog id="dialog" aria-labelledby="dialog-title"></dialog>

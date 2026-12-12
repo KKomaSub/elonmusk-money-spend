@@ -5,3 +5,5 @@
   X-Frame-Options: DENY
 /images/*
   Cache-Control: public, max-age=86400
+/service-worker.js
+  Cache-Control: no-cache

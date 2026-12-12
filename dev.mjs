@@ -4,7 +4,7 @@ import { resolve,extname,sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root=fileURLToPath(new URL('./public',import.meta.url));
-const type={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml'};
+const type={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.webp':'image/webp','.svg':'image/svg+xml','.png':'image/png','.webmanifest':'application/manifest+json'};
 const assets={
   async fetch(request) {
     const path=new URL(request.url).pathname;

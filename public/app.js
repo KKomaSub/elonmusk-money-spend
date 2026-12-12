@@ -1,13 +1,17 @@
-import { categories, products, byId, featured } from './catalog.js';
+import { categories, products, byId, featured } from './catalog.js?v=2';
+import { heroPhoto } from './photos.js';
 import { rates } from './wealth.js';
+import { formatWon } from './prices.js';
+import { maximumQuantity, stockIssue, stockLeft } from './inventory.js';
+import { deliverNotification, enableNotifications, notificationStatus, prepareNotifications } from './notifications.js';
 
 const $ = selector => document.querySelector(selector);
 const main = $('#main');
 const dialog = $('#dialog');
 const format = new Intl.NumberFormat('ko-KR');
-const won = value => `${format.format(value)}원`;
+const won = value => formatWon(value,state.priceMode);
 const escape = value => String(value).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
-const normalize = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/\s+/g,'');
+const normalize = value => value.normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/[\s\p{P}]+/gu,'');
 const forbes = 'https://www.forbes.com/real-time-billionaires/';
 const routeUrl = (params={}) => '#/?'+new URLSearchParams(Object.entries(params).filter(([,v])=>v)).toString();
 const categoriesByKey = new Map(categories.map(item=>[item[0],item]));
@@ -50,6 +54,7 @@ function save(key,value) {
 const validWealth = data => data && /^\d{1,16}$/.test(data.usd) && BigInt(data.usd)>0n && Number.isFinite(data.krwPerUsd) && data.krwPerUsd>0 && data.krwPerUsd<100000;
 const state = {
   wealth: saved('wealth',rates),
+  priceMode: saved('price-mode','number'),
   kit: saved('kit',{cart:{},orders:[]}),
   bank: null, bankState:'idle', region:'', bankRequest:null, limit:24,
 };
@@ -61,7 +66,8 @@ const balance = () => budget()-purchased();
 const cartItems = () => Object.entries(state.kit.cart).flatMap(([id,qty])=>byId.has(id)&&/^\d{1,18}$/.test(qty)&&BigInt(qty)>0n?[[byId.get(id),BigInt(qty)]]:[]);
 const total = lines => lines.reduce((sum,[product,qty])=>sum+product.price*qty,0n);
 const count = () => cartItems().reduce((sum,[,qty])=>sum+qty,0n);
-const positive = amount => amount>0n?amount:0n;
+const available = product => stockLeft(product,state.kit.orders);
+const affordable = product => maximumQuantity(product,state.kit.orders,balance());
 const dateStr = (value,withTime=true) => {
   const date = new Date(value);
   if (!value || !Number.isFinite(date.valueOf())) return '';
@@ -99,18 +105,27 @@ function financeBand() {
   return `<section class="finances" aria-label="재산 및 잔액"><div class="finance-major">
       <div class="balance-label"><span class="online ${wealthSource==='forbes'?'live':''}"></span> 남은 가상 잔액</div>
       <strong class="balance">${won(balance())}</strong>
-      <a class="data-link" href="${forbes}" target="_blank" rel="noopener">${wealthStatus()} ↗</a></div>
+      <div class="finance-tools"><a class="data-link" href="${forbes}" target="_blank" rel="noopener">${wealthStatus()} ↗</a>
+      <label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label></div></div>
     <div class="finance-item"><span class="fin-icon">${icon('wallet')}</span><div><small>포브스 추정 재산</small><strong>US$${Number(BigInt(state.wealth.usd)/1000000n)/1000}B</strong><span class="fx" title="USD 1 기준 원화 환산">${fxSource==='reference'?'예시 환율':fxSource==='stale'?'마지막 환율':'기준 환율'} ₩${format.format(krwPerUsd)}</span></div></div>
     <div class="finance-item"><span class="fin-icon">${icon('spend')}</span><div><small>지금까지 사용</small><strong>${won(used)}</strong><div class="progress" role="progressbar" aria-label="재산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100,pct)}"><span style="width:${Math.min(100,pct)}%"></span></div></div></div></section>`;
 }
 
 function image(product) {
-  if(product.photo===undefined) return `<div class="product-image placeholder" aria-hidden="true">${product.icon}</div>`;
-  return `<div class="product-image"><img loading="lazy" alt="${escape(product.alt)}${product.representative?' 가상 카테고리 참고 이미지':''}" width="350" height="330" src="/images/item-${product.photo}.webp"></div>`;
+  const photo=product.photo;
+  if(!photo) return `<div class="product-image no-photo"><span>등록된 사진 없음</span></div>`;
+  if(photo.sheet!==undefined) return `<div class="product-image photo-sheet" role="img" aria-label="${escape(photo.title)}" style="--sheet:url('/images/photos-${photo.sheet}.webp');--tile-x:${photo.x}%;--tile-y:${photo.y}%"></div>`;
+  return `<div class="product-image" data-photo><img loading="lazy" alt="${escape(photo.title)}" width="480" height="360" src="${escape(photo.src)}"><span class="photo-error" hidden>사진을 불러오지 못했습니다.</span></div>`;
+}
+
+function photoCredit({photo}) {
+  if(!photo) return '';
+  return `<p class="caption">${photo.match==='reference'?'참고 사진 · ':''}<a href="${escape(photo.href)}" target="_blank" rel="noopener">사진 출처 ↗</a>${photo.artist?' · '+escape(photo.artist):''}${photo.license?` · <a href="${escape(photo.licenseUrl)}" target="_blank" rel="noopener">${escape(photo.license)}</a>`:''}${photo.sheet!==undefined?' · 크롭':''}</p>`;
 }
 
 function card(product) {
-  return `<article class="product"><a href="#/product/${product.id}" class="product-link">${image(product)}<div class="product-copy"><span>${product.label}</span><h3>${product.name}</h3><strong>${won(product.price)}</strong></div></a><button class="quick" type="button" data-add="${product.id}" title="장바구니 담기" aria-label="${product.name} 장바구니 담기">${icon('plus')}</button></article>`;
+  const soldOut=available(product)===0n;
+  return `<article class="product"><a href="#/product/${product.id}" class="product-link">${image(product)}<div class="product-copy"><span>${product.label}</span><h3>${product.name}</h3><strong>${won(product.price)}</strong>${soldOut?'<small class="sold-out">구매 한도 도달</small>':''}</div></a><button class="quick" type="button" data-add="${product.id}" title="장바구니 담기" aria-label="${product.name} 장바구니 담기" ${soldOut?'disabled':''}>${icon('plus')}</button></article>`;
 }
 
 function categoryNav(active) {
@@ -126,7 +141,7 @@ function collection(params) {
   if(sort==='asc'||sort==='desc') matches.sort((a,b)=>(a.price===b.price?0:a.price>b.price?1:-1)*(sort==='asc'?1:-1));
   else matches.sort((a,b)=>(featured.includes(a.id)?featured.indexOf(a.id):999)-(featured.includes(b.id)?featured.indexOf(b.id):999));
   $('#search').value=query;
-  return `${home?`<section class="hero"><div class="hero-text"><p class="hero-kicker"><span></span> 일론 머스크 재산 쓰기</p><h1>이 돈을<br>어디에 쓸까요?</h1><p class="hero-desc">전기차부터 무인도까지.<br class="mobile-br"> 머스크의 재산으로 쇼핑해 보세요.</p><a class="button orange" href="#/?all=1">쇼핑 시작 ${icon('arrow')}</a></div></section>`:''}
+  return `${home?`<section class="hero"><div class="hero-text"><p class="hero-kicker"><span></span> 일론 머스크 재산 쓰기</p><h1>이 돈을<br>어디에 쓸까요?</h1><p class="hero-desc">전기차부터 무인도까지.<br class="mobile-br"> 머스크의 재산으로 쇼핑해 보세요.</p><a class="button orange" href="#/?all=1">쇼핑 시작 ${icon('arrow')}</a></div>${heroPhoto.href?`<a class="hero-credit" href="${escape(heroPhoto.href)}" target="_blank" rel="noopener" title="${escape(heroPhoto.artist??'')} · ${escape(heroPhoto.license??'')}">로드스터 사진 출처 ↗</a>`:''}</section>`:''}
     ${financeBand()}
     ${categoryNav(category)}
     <section class="market" id="market" aria-label="상품 목록">
@@ -137,20 +152,23 @@ function collection(params) {
     </section>`;
 }
 
-function selectQuantity(qty=1n,limit=1n) {
-  return `<div class="quantity"><button type="button" data-step="-1" aria-label="수량 줄이기">−</button><input id="quantity" aria-label="수량" inputmode="numeric" pattern="[0-9]*" maxlength="18" value="${qty}"><button type="button" data-step="1" aria-label="수량 늘리기">+</button><button type="button" class="allqty" data-max="${limit}">최대</button></div>`;
+function selectQuantity(qty,limit,remaining) {
+  return `<div class="quantity"><button type="button" data-step="-1" aria-label="수량 줄이기" ${remaining?'':'disabled'}>−</button><input id="quantity" aria-label="수량" inputmode="numeric" pattern="[0-9]*" maxlength="18" value="${qty}" ${remaining?'':'disabled'}><button type="button" data-step="1" aria-label="수량 늘리기" ${remaining?'':'disabled'}>+</button><button type="button" class="allqty" data-max="${limit}" ${limit?'':'disabled'}>최대</button></div>`;
 }
 
 function detail(product) {
   if(!product) return '<p class="empty">이 상품을 찾을 수 없습니다. <a href="#/?all=1">전체 상품 보기</a></p>';
   const others=products.filter(item=>item.id!==product.id&&item.category===product.category).slice(0,4);
+  const left=available(product);
+  const maximum=affordable(product);
+  const stockDetails=product.id==='impact-16'?'가상 잔액만큼 선택':`최대 ${format.format(product.stock.limit)}개 · 남은 ${format.format(left)}개`;
   return `${financeBand()}<nav class="crumb"><a href="#/">홈</a><span>›</span><a href="${routeUrl({category:product.category})}">${product.label}</a><span>›</span><span>${product.name}</span></nav>
     <div class="detail">
-      <div>${image(product)}${product.representative&&product.photo!==undefined?'<p class="caption">카테고리 참고 이미지</p>':''}</div>
+      <div>${image(product)}${photoCredit(product)}</div>
       <div class="detail-copy"><span class="overline">${product.label}</span><h1>${product.name}</h1><strong class="detail-price">${won(product.price)}</strong><p>${product.desc}</p>
-      <dl><dt>상품 구성</dt><dd>${product.spec}</dd><dt>구매 유형</dt><dd>가상 결제</dd></dl>
-      <div class="detail-controls">${selectQuantity(1n,positive(balance())/product.price)}<b id="line-total">${won(product.price)}</b></div>
-      <div class="cta"><button class="button outline" type="button" data-detail-add="${product.id}">${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}">바로 구매 ${icon('arrow')}</button></div></div>
+      <dl><dt>상품 구성</dt><dd>${product.spec}</dd><dt>구매 한도</dt><dd>${stockDetails}<br><span class="stock-note">${product.stock.basis}</span>${product.stock.source?` · <a href="${escape(product.stock.source)}" target="_blank" rel="noopener">자료 ↗</a>`:''}</dd><dt>구매 유형</dt><dd>가상 결제</dd></dl>
+      <div class="detail-controls">${selectQuantity(left?1n:0n,maximum,left)}<b id="line-total">${won(left?product.price:0n)}</b></div>
+      <div class="cta"><button class="button outline" type="button" data-detail-add="${product.id}" ${left?'':'disabled'}>${icon('cart')} 장바구니 담기</button><button class="button orange" type="button" data-buy="${product.id}" ${maximum?'':'disabled'}>${left?'바로 구매':'구매 한도 도달'} ${icon('arrow')}</button></div></div>
     </div><section class="market related"><div class="section-head"><h2>함께 둘러보기</h2></div><div class="product-grid">${others.map(card).join('')}</div></section>`;
 }
 
@@ -163,16 +181,17 @@ function linesMarkup(lines,editable) {
 function cart() {
   const lines=cartItems();
   const amount=total(lines);
+  const unavailable=stockIssue(lines,state.kit.orders);
   return `${financeBand()}<div class="section-head page-title"><h1>장바구니</h1><span>${lines.length}종</span></div>
     ${lines.length?`<div class="order-layout"><ul class="lines">${linesMarkup(lines,true)}</ul><section class="summary"><h2>주문 예상 금액</h2>
       <p><span>상품 합계</span><strong>${won(amount)}</strong></p><p><span>배송비</span><strong>0원</strong></p><p class="grand"><span>가상 결제 금액</span><strong>${won(amount)}</strong></p>
-      ${amount>balance()?'<p class="error">잔액이 부족합니다. 장바구니 수량을 줄여주세요.</p>':'<a class="button orange" href="#/checkout">가상 결제하기</a>'}
+      ${unavailable?`<p class="error">${unavailable.name} 상품이 구매 한도를 초과했습니다.</p>`:amount>balance()?'<p class="error">잔액이 부족합니다. 장바구니 수량을 줄여주세요.</p>':'<a class="button orange" href="#/checkout">가상 결제하기</a>'}
       <a class="continue" href="#/?all=1">상품 더 둘러보기</a></section></div>`:'<div class="empty"><span>장바구니에 담긴 상품이 없습니다.</span><a class="button orange" href="#/?all=1">상품 둘러보기</a></div>'}`;
 }
 
 function checkoutLines(params) {
   const product=byId.get(params.get('item'));
-  if(!product) return cartItems();
+  if(!product) return params.has('item')?[]:cartItems();
   const qty=params.get('qty')??'';
   return /^\d{1,18}$/.test(qty)&&BigInt(qty)>0n?[[product,BigInt(qty)]]:[];
 }
@@ -189,6 +208,7 @@ function checkout(params) {
     </section></div>
     <section class="summary"><h2>결제 금액</h2><p class="grand"><span>가상 결제</span><strong>${won(amount)}</strong></p><p><span>결제 후 잔액</span><strong>${won(balance()-amount)}</strong></p>
       <div class="checkout-note">${icon('lock')} 가상 잔액에서만 차감됩니다.</div>
+      <div class="device-notify" id="device-notify">${notificationPanel()}</div>
       <button class="button orange" data-pay ${amount>balance()?'disabled':''}>${amount>balance()?'잔액 부족':'가상 결제 확정'}</button><a class="continue" href="#/cart">장바구니 가기</a></section></div>`;
 }
 
@@ -211,7 +231,11 @@ function render({jump=false,focus=false}={}) {
     const active=link.hash==='#/'?!page&&!query:link.hash===location.hash;
     if(active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current');
   }
-  if(jump) window.scrollTo(0,0);
+  if(jump) {
+    main.removeAttribute('data-enter');
+    requestAnimationFrame(()=>main.setAttribute('data-enter',''));
+    window.scrollTo(0,0);
+  }
   if(focus) main.focus({preventScroll:true});
 }
 
@@ -221,9 +245,11 @@ function updateBank() {
   status.textContent=state.bank?`${state.bank.name} · 약 ${format.format(state.bank.meters)}m`:availability[state.bankState];
   const button=$('[data-pay]');
   if(button) {
-    const canPay=total(checkoutLines(params))<=balance();
-    button.disabled=!canPay||state.bankState==='loading';
-    button.textContent=canPay?'가상 결제 확정':'잔액 부족';
+    const lines=checkoutLines(params);
+    const tooMany=stockIssue(lines,state.kit.orders);
+    const canPay=total(lines)<=balance();
+    button.disabled=!canPay||Boolean(tooMany)||state.bankState==='loading'||state.paying;
+    button.textContent=tooMany?'구매 한도 초과':canPay?'가상 결제 확정':'잔액 부족';
   }
 }
 
@@ -241,7 +267,10 @@ function add(id,qty,replace=false) {
   if(!product||qty<=0n) { toast('수량은 1개 이상이어야 합니다.'); return; }
   const previous=BigInt(state.kit.cart[id]??0);
   const next=qty+(replace?0n:previous);
-  if(next.toString().length>18) { toast('수량이 허용 범위를 넘었습니다.'); return; }
+  if(next>available(product)) {
+    toast(`장바구니에 담을 수 있는 최대 수량은 ${format.format(available(product))}개입니다.`);
+    return;
+  }
   state.kit.cart[id]=String(next);
   saveKit();
   updateCount();
@@ -285,29 +314,78 @@ function locate() {
   },{enableHighAccuracy:false,timeout:9000,maximumAge:300000});
 }
 
-function receipt(order) {
-  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">가상 결제 완료</h2><p>가상 잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>
-  <div class="bank-note">${icon('pin')} <span>${order.bank?`가까운 은행 · <strong>${escape(order.bank.name)}</strong><br><small>선택 위치에서 약 ${format.format(order.bank.meters)}m</small>`:'지역 은행 정보 없음'}<br><small>머스크 마켓에서 표시한 가상 결제 알림입니다.</small></span></div>
-  <form method="dialog"><button class="button orange">확인</button></form>`;
-  dialog.showModal();
+function notificationPanel(status=notificationStatus()) {
+  if(status==='enabled') return '<span>기기 알림 켜짐</span><button type="button" class="button outline" data-test-alert>테스트 알림</button>';
+  if(status==='denied') return '<span>브라우저의 이 사이트 알림 권한을 허용하면 기기 알림을 받을 수 있습니다.</span>';
+  if(status==='unsupported') return '<span>이 브라우저에서는 기기 알림을 사용할 수 없습니다. iPhone은 홈 화면에 추가한 뒤 다시 열어주세요.</span>';
+  return `<span>${status==='error'?'기기 알림을 준비하지 못했습니다. 다시 시도해주세요.':'결제 완료 메시지를 기기 알림창에서도 받으세요.'}</span><button type="button" class="button outline" data-alert-permission>기기 알림 켜기</button>`;
 }
 
-function pay() {
-  if(state.bankState==='loading') return;
-  if(!state.bank && state.bankState==='idle') {
-    $('#region').focus();
-    toast('지역을 선택하거나 내 위치를 사용하세요.');
+async function sendReceipt(order) {
+  const sent=await deliverNotification({
+    title:order.bank?`머스크 마켓 · ${order.bank.name}`:'머스크 마켓 · 가상 결제 완료',
+    body:`가상 결제 완료 · ${won(BigInt(order.total))} 사용`,
+    tag:`musk-order-${order.id}`,
+  });
+  if(dialog.open && dialog.dataset.order===order.id) {
+    const slot=$('#receipt-alert');
+    slot.textContent=sent?'기기 알림도 전송했습니다.':'기기 알림을 전송하지 못했습니다. 브라우저 알림 설정을 확인해주세요.';
+  }
+}
+
+function receipt(order) {
+  dialog.innerHTML=`<div class="dialog-icon">${icon('check')}</div><h2 id="dialog-title">가상 결제 완료</h2><p>가상 잔액에서 <strong>${won(BigInt(order.total))}</strong>을 사용했습니다.</p>
+  <div class="bank-note">${icon('pin')} <span>${order.bank?`가까운 은행 · <strong>${escape(order.bank.name)}</strong><br><small>선택 위치에서 약 ${format.format(order.bank.meters)}m</small>`:'지역 은행 정보 없음'}<br><small>머스크 마켓에서 생성한 가상 결제 알림입니다.</small></span></div>
+  <p id="receipt-alert" class="notify-status" role="status">${notificationStatus()==='enabled'?'기기 알림을 보내는 중…':'기기 알림은 결제 화면에서 설정할 수 있습니다.'}</p><form method="dialog"><button class="button orange">확인</button></form>`;
+  dialog.dataset.order=order.id;
+  dialog.showModal();
+  if(notificationStatus()==='enabled') void sendReceipt(order);
+}
+
+function commitPayment(checkoutParams,reviewed) {
+  if(location.hash.slice(1).split('?')[0]!=='/checkout') return;
+  state.kit=saved('kit',state.kit);
+  const lines=checkoutLines(checkoutParams);
+  if(reviewed!==cartSignature(lines)) {
+    render();
+    toast('장바구니가 변경되었습니다. 결제 상품을 다시 확인해주세요.');
     return;
   }
-  const lines=checkoutLines(params);
   const amount=total(lines);
+  const unavailable=stockIssue(lines,state.kit.orders);
+  if(unavailable) { toast(`${unavailable.name} 상품이 구매 한도를 초과했습니다.`); updateBank(); return; }
   if(!amount||amount>balance()) { toast('가상 잔액이 부족합니다.'); return; }
-  const order={date:new Date().toISOString(),total:String(amount),items:lines.map(([p,q])=>[p.id,String(q)]),bank:state.bank};
+  const order={
+    id:crypto.randomUUID(),date:new Date().toISOString(),total:String(amount),
+    items:lines.map(([p,q])=>[p.id,String(q)]),bank:state.bank,
+  };
   state.kit.orders.unshift(order);
-  if(!byId.has(params.get('item'))) state.kit.cart={};
+  if(!checkoutParams.has('item')) state.kit.cart={};
   saveKit();
   location.hash='/orders';
   receipt(order);
+}
+
+const cartSignature=lines=>lines.map(([product,qty])=>`${product.id}:${qty}`).join('|');
+
+async function pay() {
+  if(state.bankState==='loading'||state.paying) return;
+  if(!state.bank && state.bankState==='idle') {
+    $('#region')?.focus();
+    toast('지역을 선택하거나 내 위치를 사용하세요.');
+    return;
+  }
+  const checkoutParams=params;
+  const reviewed=cartSignature(checkoutLines(checkoutParams));
+  state.paying=true;
+  updateBank();
+  try {
+    if(navigator.locks) await navigator.locks.request('musk-market:purchase',()=>commitPayment(checkoutParams,reviewed));
+    else commitPayment(checkoutParams,reviewed);
+  } finally {
+    state.paying=false;
+    updateBank();
+  }
 }
 
 function doReset() {
@@ -338,7 +416,9 @@ main.addEventListener('click',event=>{
   if(data.buy) {
     const qty=quantity();
     if(qty<=0n) { toast('수량은 1개 이상이어야 합니다.'); return; }
-    if(byId.get(data.buy).price*qty>balance()) { toast('결제에 필요한 가상 잔액이 부족합니다.'); return; }
+    const product=byId.get(data.buy);
+    if(qty>available(product)) { toast('이 상품의 구매 한도를 초과했습니다.'); return; }
+    if(product.price*qty>balance()) { toast('결제에 필요한 가상 잔액이 부족합니다.'); return; }
     location.hash=`/checkout?${new URLSearchParams({item:data.buy,qty:String(qty)})}`;
   }
   if('more' in data) {
@@ -354,12 +434,22 @@ main.addEventListener('click',event=>{
     toast('장바구니에서 상품을 삭제했습니다.');
   }
   if(data.step || data.max) {
+    const product=byId.get(route.split('/')[2]);
+    const left=available(product);
     const next=data.max?BigInt(data.max):quantity()+BigInt(data.step);
-    $('#quantity').value=next<1n?'1':String(next).slice(0,18);
+    $('#quantity').value=String(left===0n?0n:next<1n?1n:next>left?left:next);
     detailTotal();
   }
   if('locate' in data) locate();
-  if('pay' in data) pay();
+  if('pay' in data) void pay();
+  if('alertPermission' in data) {
+    button.disabled=true;
+    void enableNotifications().then(status=>{
+      const destination=$('#device-notify');
+      if(destination) destination.innerHTML=notificationPanel(status);
+    });
+  }
+  if('testAlert' in data) void deliverNotification({title:'머스크 마켓 · 테스트 알림',body:'가상 결제 완료 알림을 이 기기에서 받을 수 있습니다.',tag:'musk-test'}).then(sent=>toast(sent?'기기 알림을 전송했습니다.':'기기 알림을 보내지 못했습니다.'));
   if('reset' in data) doReset();
 });
 
@@ -370,7 +460,20 @@ main.addEventListener('submit',event=>{
   if(/^\d{1,18}$/.test(value)) add(event.target.dataset.line,BigInt(value),true);
 });
 main.addEventListener('input',event=>{if(event.target.id==='quantity') detailTotal();});
+main.addEventListener('error',event=>{
+  if(!event.target.matches('[data-photo] img')) return;
+  event.target.hidden=true;
+  event.target.nextElementSibling.hidden=false;
+},true);
 main.addEventListener('change',event=>{
+  if(event.target.id==='price-mode') {
+    const qty=$('#quantity')?.value;
+    state.priceMode=event.target.value;
+    save('price-mode',state.priceMode);
+    render();
+    if(qty && $('#quantity')) { $('#quantity').value=qty; detailTotal(); }
+    $('#price-mode').focus({preventScroll:true});
+  }
   if(event.target.id==='sort') {
     const next=new URLSearchParams(params);
     if(event.target.value) next.set('sort',event.target.value); else next.delete('sort');
@@ -415,10 +518,16 @@ async function syncWealth() {
     const bands=main.querySelectorAll('.finances');
     if(bands.length>1) bands[0].remove();
     const max=$('[data-max]');
-    if(max) max.dataset.max=String(positive(balance())/byId.get(route.split('/')[2]).price);
+    if(max) {
+      const next=affordable(byId.get(route.split('/')[2]));
+      max.dataset.max=String(next);
+      max.disabled=next===0n;
+      $('[data-buy]').disabled=next===0n;
+    }
     if(route==='/cart'||route==='/checkout') render();
   } catch { /* Keep the last valid wealth and clearly labeled reference values. */ }
 }
 render();
+prepareNotifications();
 syncWealth();
 setInterval(syncWealth,5*60*1000);
