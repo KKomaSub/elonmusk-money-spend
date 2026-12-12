@@ -99,8 +99,10 @@ const affordable = product => {
   const ceiling=exceedsLimit(left)?threshold()-1n:left;
   return maximumQuantity(product,state.kit.orders,ceiling);
 };
-const remainderQuantity = () => canOrder()?affordable(remainderProduct):0n;
-const remainderLabel = () => remainderQuantity()===balance()?'잔액 전액 사용':'한도까지 사용';
+const remainderQuantity = () => {
+  const left=balance();
+  return canOrder()&&affordable(remainderProduct)===left?left:0n;
+};
 
 function checkoutIssue(lines) {
   const amount=total(lines);
@@ -149,7 +151,7 @@ function financeBand() {
   const pct=spentPercent();
   return `<section class="finances" aria-label="재산 및 잔액"><div class="finance-major">
       <div class="balance-label">남은 잔액</div><strong class="balance" data-balance>${won(balance())}</strong>
-      <div class="balance-controls"><a class="button finish-balance" data-finish-balance href="#/checkout?finish=1" ${remainderQuantity()?'':'hidden'}>${remainderLabel()}</a><label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label>${currentRun()?'':'<button type="button" class="button orange attack-entry" data-open-attack>타임어택</button>'}</div></div>
+      <div class="balance-controls"><a class="button finish-balance" data-finish-balance href="#/checkout?finish=1" ${remainderQuantity()?'':'hidden'}>잔액 전액 사용</a><label class="price-setting"><span>가격 표기</span><select id="price-mode"><option value="number" ${state.priceMode==='number'?'selected':''}>숫자</option><option value="units" ${state.priceMode==='units'?'selected':''}>한글 단위</option></select></label>${currentRun()?'':'<button type="button" class="button orange attack-entry" data-open-attack>타임어택</button>'}</div></div>
     <div class="finance-item"><span class="fin-icon">${icon('wallet')}</span><div><small>포브스 추정 재산</small><strong data-usd>${usdDisplay()}</strong><span class="fx" data-fx>${rateDisplay()}</span></div></div>
     <div class="finance-item"><span class="fin-icon">${icon('spend')}</span><div><small>지금까지 사용</small><strong>${won(purchased())}</strong><div class="progress" role="progressbar" aria-label="재산 사용률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><span style="width:${pct}%"></span></div></div></div></section>`;
 }
@@ -707,10 +709,7 @@ function showCurrentWealth() {
     }
   }
   const finish=$('[data-finish-balance]');
-  if(finish) {
-    finish.hidden=!remainderQuantity();
-    finish.textContent=remainderLabel();
-  }
+  if(finish) finish.hidden=!remainderQuantity();
   for(const [selector,value] of Object.entries(values)) {
     const field=$(selector);
     if(field&&field.textContent!==value) field.textContent=value;
